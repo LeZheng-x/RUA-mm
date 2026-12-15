@@ -10,7 +10,7 @@ cd /home/moqi/mycodes/GeoPT
 ./train.py -- configs/navigation.yaml
 ```
 
-已经激活 `rl/.venv` 时也可执行 `python train.py -- configs/tracking.yaml`。两份 YAML 默认启动正式训练，使用 128 个并行环境、5000 次 PPO 更新。每次更新收集 32 个决策段，共 4096 个样本，按 256 的小批量最多训练 3 轮。追踪学习率为 `2e-6`，导航为 `5e-6`。这些是训练起始参数，实际吞吐量和显存占用取决于训练卡。显存不足时可调小 `envs`、`batch` 和 `eval_envs`。相对路径从启动目录解析。程序会校验字段名和参数类型。旧版命令行参数仍然可用。
+已经激活 `rl/.venv` 时也可执行 `python train.py -- configs/tracking.yaml`。两份 YAML 默认启动正式训练，使用 2048 个并行环境、5000 次 PPO 更新。每次更新收集 32 个决策段，共 65536 个样本，按 256 的小批量最多训练 3 轮。追踪学习率为 `2e-6`，导航为 `5e-6`。这些是训练起始参数，实际吞吐量和显存占用取决于训练卡。显存不足时可调小 `envs`、`batch` 和 `eval_envs`。相对路径从启动目录解析。程序会校验字段名和参数类型。旧版命令行参数仍然可用。
 
 每次运行默认在 `runs/<任务>/<时间戳>/` 下保存配置快照 `config.yaml`、训练日志 `metrics.jsonl`、评测日志 `eval.jsonl`、模型和优化器 `latest.pt`、TensorBoard 事件文件以及 `videos/*.mp4`。只评测时不写新权重。
 

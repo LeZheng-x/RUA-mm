@@ -5,7 +5,7 @@ target: null             # 指定 NPZ 后，按原始坐标播放并从 home 初
 device: cuda:0
 seed: 42
 eval_seed: 104729        # 独立且固定的评测样本
-envs: 128
+envs: 2048
 
 # 每个布局预生成通过碰撞检查的轨迹。每次重置抽样并随机平移、旋转整个场景。
 sampling:
@@ -23,7 +23,7 @@ chunk: 50
 execute: 50              # 每次执行的控制步数，5 的倍数
 stride: 8                # 每帧 3000 条雷达射线，设为 1 恢复全量
 
-# 每次更新采集 128 × 32 个动作段
+# 每次更新采集 2048 × 32 = 65536 个动作段
 updates: 5000
 rollout: 32
 epochs: 3
