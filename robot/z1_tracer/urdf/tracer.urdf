@@ -1,0 +1,60 @@
+<?xml version="1.0" ?>
+<robot name="tracer">
+
+  <link name="base_link"/>
+  <link name="base_link_x"/>
+  <link name="base_link_y"/>
+
+  <link name="base_link_z">
+    <visual>
+      <origin rpy="1.57 0 0" xyz="0 0 0"/>
+      <geometry>
+        <mesh filename="package://z1_tracer/meshes/visual/tracer_base_link.dae"/>
+      </geometry>
+    </visual>
+  </link>
+
+  <joint name="base_x" type="prismatic">
+    <origin rpy="0 0 0.0" xyz="0 0 0.0"/>
+    <parent link="base_link"/>
+    <child link="base_link_x"/>
+    <axis xyz="1 0 0"/>
+    <dynamics damping="10.0"/>
+    <limit effort="87" lower="-5.0" upper="5.0" velocity="1.0"/>
+  </joint>
+
+  <joint name="base_y" type="prismatic">
+    <origin rpy="0 0 0.0" xyz="0 0 0.0"/>
+    <parent link="base_link_x"/>
+    <child link="base_link_y"/>
+    <axis xyz="0 1 0"/>
+    <dynamics damping="10.0"/>
+    <limit effort="87" lower="-5.0" upper="5.0" velocity="1.0"/>
+  </joint>
+
+  <joint name="base_z" type="revolute">
+    <origin rpy="0 0 0.0" xyz="0 0 0.14"/>
+    <parent link="base_link_y"/>
+    <child link="base_link_z"/>
+    <axis xyz="0 0 1"/>
+    <dynamics damping="10.0"/>
+    <limit effort="87" lower="-6.0" upper="6.0" velocity="1.50"/>
+  </joint>
+
+  <!-- MID-360 LiDAR mounted on base_link_z -->
+  <link name="mid360_link">
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <geometry>
+        <mesh filename="package://z1_tracer/meshes/visual/mid360.obj" scale="1 1 1"/>
+      </geometry>
+    </visual>
+  </link>
+
+  <joint name="mid360_joint" type="fixed">
+    <origin rpy="0 3.14 0" xyz="0.21 0 0.03"/>
+    <parent link="base_link_z"/>
+    <child link="mid360_link"/>
+  </joint>
+
+</robot>

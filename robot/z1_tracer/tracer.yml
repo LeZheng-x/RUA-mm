@@ -1,0 +1,104 @@
+robot_cfg:
+  kinematics:
+    add_object_link: false
+    asset_root_path: /home/zll/PIDD/sim/robot
+    base_link: base_link
+    collision_link_names: &id001
+    - base_link_z
+    - mid360_link
+    collision_sphere_buffer: 0.0
+    collision_spheres:
+      base_link_z:
+      - center: [0.23, 0.18, 0.04]
+        radius: 0.13
+      - center: [0.00, 0.18, 0.04]
+        radius: 0.13
+      - center: [-0.23, 0.18, 0.04]
+        radius: 0.13
+      - center: [0.23, -0.18, 0.04]
+        radius: 0.13
+      - center: [0.00, -0.18, 0.04]
+        radius: 0.13
+      - center: [-0.23, -0.18, 0.04]
+        radius: 0.13
+      - center: [0.23, 0.00, 0.04]
+        radius: 0.13
+      - center: [-0.23, 0.00, 0.04]
+        radius: 0.13
+      mid360_link:
+      - center: [0.00, 0.00, 0.00]
+        radius: 0.001
+    cspace:
+      acceleration_scale:
+      - 1.0
+      - 1.0
+      - 1.0
+      cspace_distance_weight:
+      - 1.0
+      - 1.0
+      - 1.0
+      default_joint_position:
+      - 0.0
+      - 0.0
+      - 0.0
+      jerk_scale:
+      - 1.0
+      - 1.0
+      - 1.0
+      joint_names:
+      - base_x
+      - base_y
+      - base_z
+      max_acceleration:
+      - 10.0
+      - 10.0
+      - 10.0
+      max_jerk:
+      - 500.0
+      - 500.0
+      - 500.0
+      null_space_maximum_distance:
+      - 1.0
+      - 1.0
+      - 1.0
+      null_space_weight:
+      - 1.0
+      - 1.0
+      - 1.0
+      position_limit_clip: 0.0
+      velocity_scale:
+      - 1.0
+      - 1.0
+      - 1.0
+    debug:
+    external_asset_path:
+    external_robot_configs_path:
+    extra_collision_spheres:
+    extra_links: {}
+    format_version: 2.0
+    grasp_contact_link_names:
+    load_meshes: false
+    load_tool_frames_with_mesh: false
+    lock_joints:
+    mesh_link_names: *id001
+    self_collision_buffer:
+      base_link_z: 0.0
+      mid360_link: 0.0
+    self_collision_ignore:
+      base_link:
+      - base_link_x
+      base_link_x:
+      - base_link
+      - base_link_y
+      base_link_y:
+      - base_link_x
+      - base_link_z
+      base_link_z:
+      - base_link_y
+      - mid360_link
+      mid360_link:
+      - base_link_z
+    tool_frames:
+    urdf_path: /home/zll/PIDD/sim/robot/z1_tracer/urdf/tracer.urdf
+    use_external_assets: false
+    use_global_cumul: true

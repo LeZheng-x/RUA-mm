@@ -1,0 +1,288 @@
+robot_cfg:
+  kinematics:
+    add_object_link: false
+    asset_root_path: /home/zll/PIDD/sim/robot
+    base_link: base_link
+    collision_link_names: &id001
+    - base_link_z
+    - mid360_link
+    - cube_link
+    - link00
+    - link01
+    - link02
+    - link03
+    - link04
+    - link05
+    - link06
+    - gripperStator
+    - gripperMover
+    collision_sphere_buffer: 0.0
+    collision_spheres:
+      base_link_z:
+      # 上侧排 (Y = +0.13)
+      - center: [0.23, 0.18, 0.04]
+        radius: 0.13
+      - center: [0.00, 0.18, 0.04]
+        radius: 0.13
+      - center: [-0.23, 0.18, 0.04]
+        radius: 0.13
+      # 下侧排 (Y = -0.13)
+      - center: [0.23, -0.18, 0.04]
+        radius: 0.13
+      - center: [0.00, -0.18, 0.04]
+        radius: 0.13
+      - center: [-0.23, -0.18, 0.04]
+        radius: 0.13
+      # 前后 
+      - center: [0.23, 0.00, 0.04]
+        radius: 0.13
+      - center: [-0.23, 0.00, 0.04]
+        radius: 0.13
+      mid360_link:
+      - center: [0.00, 0.00, 0.00]
+        radius: 0.001
+      cube_link:
+      - center: [0.00, 0.00, 0.00]
+        radius: 0.001
+      link00:
+      - center: [0.00, 0.00, 0.00]
+        radius: 0.05
+      link01:
+      - center: [0.00, 0.00, 0.00]
+        radius: 0.05
+      link02:
+      - center: [0.00, 0.00, 0.00]
+        radius: 0.05
+      - center: [-0.07, 0.00, 0.00]
+        radius: 0.05
+      - center: [-0.14, 0.00, 0.00]
+        radius: 0.05
+      - center: [-0.21, 0.00, 0.00]
+        radius: 0.05
+      - center: [-0.28, 0.00, 0.00]
+        radius: 0.05
+      - center: [-0.35, 0.00, 0.00]
+        radius: 0.05
+      link03:
+      - center: [0.00, 0.00, 0.00]
+        radius: 0.05
+      - center: [0.00, 0.00, 0.05]
+        radius: 0.05
+      - center: [0.07, 0.00, 0.05]
+        radius: 0.05
+      - center: [0.14, 0.00, 0.05]
+        radius: 0.05
+      link04:
+      - center: [0.00, 0.00, 0.00]
+        radius: 0.05
+      link05:
+      - center: [0.00, 0.00, 0.00]
+        radius: 0.05
+      link06:
+      - center: [0.00, 0.00, 0.00]
+        radius: 0.05
+      gripperStator:
+      - center: [0.00, 0.00, 0.00]
+        radius: 0.001
+      gripperMover:
+      - center: [0.00, 0.00, 0.00]
+        radius: 0.001
+    cspace:
+      acceleration_scale:
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      cspace_distance_weight:
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      default_joint_position:
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 1.483529806137085
+      - -1.439896583557129
+      - 0.0
+      - 0.0
+      - 0.0
+      jerk_scale:
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      joint_names:
+      - base_x
+      - base_y
+      - base_z
+      - joint1
+      - joint2
+      - joint3
+      - joint4
+      - joint5
+      - joint6
+      max_acceleration:
+      - 10.0
+      - 10.0
+      - 10.0
+      - 10.0
+      - 10.0
+      - 10.0
+      - 10.0
+      - 10.0
+      - 10.0
+      max_jerk:
+      - 500.0
+      - 500.0
+      - 500.0
+      - 500.0
+      - 500.0
+      - 500.0
+      - 500.0
+      - 500.0
+      - 500.0
+      null_space_maximum_distance:
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      null_space_weight:
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      position_limit_clip: 0.0
+      velocity_scale:
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+    debug:
+    external_asset_path:
+    external_robot_configs_path:
+    extra_collision_spheres:
+    extra_links: {}
+    format_version: 2.0
+    grasp_contact_link_names:
+    load_meshes: false
+    load_tool_frames_with_mesh: false
+    lock_joints:
+    mesh_link_names: *id001
+    self_collision_buffer:
+      base_link_z: 0.0
+      cube_link: 0.0
+      gripperMover: 0.0
+      gripperStator: 0.0
+      link00: 0.0
+      link01: 0.0
+      link02: 0.0
+      link03: 0.0
+      link04: 0.0
+      link05: 0.0
+      link06: 0.0
+      mid360_link: 0.0
+    self_collision_ignore:
+      base_link:
+      - base_link_x
+      base_link_x:
+      - base_link
+      - base_link_y
+      base_link_y:
+      - base_link_x
+      - base_link_z
+      base_link_z:
+      - base_link_y
+      - mid360_link
+      - cube_link
+      - link00
+      - link01
+      - link02
+      cube_link:
+      - base_link_z
+      - link00
+      - link01
+      - link02
+      gripper:
+      - gripperMover
+      gripperMover:
+      - gripperStator
+      - gripper
+      gripperStator:
+      - link06
+      - gripperMover
+      link00:
+      - cube_link
+      - link01
+      - link02
+      - link03
+      link01:
+      - link00
+      - link02
+      - link03
+      link02:
+      - link01
+      - link03
+      link03:
+      - link02
+      - link04
+      - link06
+      - gripperStator
+      - gripperMover
+      link04:
+      - link03
+      - link05
+      - link06
+      - gripperStator
+      - gripperMover
+      link05:
+      - link04
+      - link06
+      - gripperStator
+      - gripperMover
+      link06:
+      - link05
+      - gripperStator
+      - gripperMover
+      mid360_link:
+      - base_link_z
+      - cube_link
+      - link00
+      - link01
+      - link02
+    tool_frames:
+    - gripper
+    urdf_path: /home/zll/PIDD/sim/robot/z1_tracer/urdf/z1_tracer.urdf
+    use_external_assets: false
+    use_global_cumul: true
