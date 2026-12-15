@@ -1,0 +1,8 @@
+/.venv/
+/build/
+/output/
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.pytest_cache/
+MUJOCO_LOG.TXT
