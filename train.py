@@ -42,7 +42,6 @@ def log(out, writer, section, step, stats):
 @torch.no_grad()
 def evaluate(env, net, args, out, writer, step):
     # Replay the same initial layouts and scan phase at each checkpoint.
-    env.layout[:] = env.ids % len(LAYOUTS)
     env.reset(env.ids, initial=True)
     env.lidar.pattern.start = 0
     env.image = env.lidar.scan(env.sim)
@@ -90,6 +89,12 @@ def evaluate(env, net, args, out, writer, step):
 def train(args, net, opt, start, out, writer):
     cfg = args.environment()
     env = WholeBody(cfg)
+    if start:
+        # Resume from new episodes, without replaying the initial rollout.
+        env.rng.manual_seed(cfg.seed + start)
+        torch.manual_seed(cfg.seed + start)
+        env.reset(env.ids)
+        env.image = env.lidar.scan(env.sim)
     evaluation = None
     for k in range(start + 1, start + args.updates + 1):
         begin = time.perf_counter()

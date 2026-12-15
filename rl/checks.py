@@ -14,6 +14,7 @@ from rl.environment import Config, WholeBody
 from rl.lidar import range_image
 from rl.ppo import advantages, likelihood
 from rl.reference import demo, load_poses
+from rl.sampling import EpisodeSampler, Sampling
 from rl.scenes import LAYOUTS
 from rl.settings import Run, arguments
 
@@ -37,6 +38,12 @@ class Contracts(unittest.TestCase):
         cfg = arguments(["--", "configs/navigation.yaml"])
         self.assertTrue(cfg.video and cfg.tensorboard)
         self.assertEqual(cfg.environment().task, "navigation")
+        self.assertNotEqual(cfg.environment().seed, cfg.environment(evaluation=True).seed)
+        self.assertIsNone(
+            arguments(["--target", "goal.npz", "configs/navigation.yaml"]).environment().sampling
+        )
+        with self.assertRaises(ValueError):
+            Run("tracking", sampling={"max_distance": 2.0})
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "run.yaml"
             path.write_text(cfg.yaml())
@@ -71,6 +78,45 @@ class Contracts(unittest.TestCase):
         )
         torch.testing.assert_close(adv, torch.tensor([[1.0], [10.9]]))
 
+    def test_random_references(self):
+        model = build_model(training=True)
+        sampling = Sampling(paths_per_scene=4)
+        layouts = torch.arange(32) % len(LAYOUTS)
+
+        def draw(task, seed):
+            config = Config(task, device="cpu", seed=seed, sampling=sampling)
+            sampler = EpisodeSampler(model, config)
+            return sampler.sample(layouts, torch.Generator().manual_seed(seed))
+
+        start, ref, walls, quat = draw("tracking", 42)
+        # Same scenarios, but navigation exposes only the final pose.
+        nav_start, goal, nav_walls, nav_quat = draw("navigation", 42)
+        torch.testing.assert_close(
+            (nav_start, goal, nav_walls, nav_quat), (start, ref[:, -1:], walls, quat)
+        )
+        self.assertFalse(torch.equal(draw("navigation", 43)[0], start))
+        torch.testing.assert_close(start[:, :3], ref[:, 0, :3])
+        distance = (start[:, :2] - goal[:, 0, :2]).norm(dim=1)
+        self.assertTrue(
+            ((distance >= sampling.min_distance) & (distance <= sampling.max_distance)).all()
+        )
+        for i in range(len(LAYOUTS)):
+            mask = layouts == i
+            self.assertTrue((start[mask].std(dim=0) > 0).all())
+            self.assertTrue((goal[mask, 0].std(dim=0) > 0).all())
+            self.assertGreater(distance[mask].std(), 0)
+        data = mujoco.MjData(model)
+        mujoco.mj_resetDataKeyframe(model, data, 0)
+        for i in range(len(start)):
+            data.qpos[:] = start[i].numpy()
+            data.mocap_pos[:, :2] = walls[i].numpy()
+            data.mocap_quat[:] = quat[i].numpy()
+            mujoco.mj_forward(model, data)
+            self.assertEqual(data.ncon, 0)
+            tip = data.body("gripper")
+            np.testing.assert_allclose(tip.xpos, ref[i, 0, 3:6].numpy(), atol=2e-6)
+            self.assertAlmostEqual(abs(np.dot(tip.xquat, ref[i, 0, 6:].numpy())), 1.0, places=5)
+
     def test_reference_and_collision(self):
         m = build_model(training=True)
         d = mujoco.MjData(m)
@@ -100,6 +146,35 @@ class Contracts(unittest.TestCase):
 
 @unittest.skipUnless(torch.cuda.is_available(), "requires CUDA")
 class Vectorized(unittest.TestCase):
+    def test_partial_reset_and_replay(self):
+        env = WholeBody(Config("tracking", sampling=Sampling(paths_per_scene=3)))
+
+        def snapshot():
+            return tuple(
+                x.clone()
+                for x in (
+                    env.layout,
+                    env.refs,
+                    env.d.qpos[:],
+                    env.d.ctrl[:],
+                    env.d.mocap_pos[:],
+                    env.d.mocap_quat[:],
+                )
+            )
+
+        before = snapshot()
+        env.reset(env.ids[1:3])
+        after = snapshot()
+        for old, new in zip(before, after, strict=True):
+            torch.testing.assert_close(old[[0, 3]], new[[0, 3]])
+        self.assertTrue((before[2][1:3, :2] != after[2][1:3, :2]).any(dim=1).all())
+        self.assertFalse(env.contacts().any())
+        torch.testing.assert_close(
+            env.error(env.target()), torch.zeros((4, 9), device=env.cfg.device), atol=2e-5, rtol=0
+        )
+        env.reset(env.ids, initial=True)
+        torch.testing.assert_close(snapshot(), before)
+
     def test_navigation_and_reset(self):
         env = WholeBody(Config("navigation", execute=5))
         self.assertEqual(env.refs.shape[1], 1)

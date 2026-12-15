@@ -34,7 +34,7 @@ class Rollout:
         self.encoder = encoder
         self.cpu = mujoco.MjData(env.model)
         self.scene = list(LAYOUTS)[env.layout[self.index].item()]
-        self.reference = env.refs[env.layout[self.index]].cpu().numpy()
+        self.reference = env.refs[self.index].cpu().numpy().copy()
         self.step = step
         self.frames = 0
         self.finished = False
@@ -48,7 +48,8 @@ class Rollout:
         self.opt.geomgroup[3] = 0
         self.cpu.mocap_pos[:] = env.d.mocap_pos[self.index].cpu().numpy()
         self.cpu.mocap_quat[:] = env.d.mocap_quat[self.index].cpu().numpy()
-        xy = np.concatenate([self.reference[:, :2], self.cpu.mocap_pos[:, :2], [[0.0, 0.0]]])
+        start = env.d.qpos[self.index, :2].cpu().numpy()
+        xy = np.concatenate([self.reference[:, :2], self.cpu.mocap_pos[:, :2], start[None]])
         self.center = (xy.min(0) + xy.max(0)) * 0.5
         self.scale = 290 / (np.ptp(xy, axis=0).max() + 1.45)
 
@@ -151,10 +152,12 @@ class Rollout:
         for k in range(0, 312, 40):
             pen.line((k, 0, k, 312), fill="#1F3347")
             pen.line((0, k, 312, k), fill="#1F3347")
-        for xy in self.cpu.mocap_pos[:, :2]:
-            x, y = project(xy)
-            w, h = np.array(BOX[:2]) * self.scale
-            pen.rectangle((x - w, y - h, x + w, y + h), fill="#44657B")
+        corners = np.array([[-1, -1], [-1, 1], [1, 1], [1, -1]]) * BOX[:2]
+        for xy, quat in zip(self.cpu.mocap_pos[:, :2], self.cpu.mocap_quat, strict=True):
+            rotation = np.empty(9)
+            mujoco.mju_quat2Mat(rotation, quat)
+            polygon = project(corners @ rotation.reshape(3, 3)[:2, :2].T + xy)
+            pen.polygon(polygon.ravel().tolist(), fill="#44657B")
         if len(points):
             pen.point(project(points[:, :2]).ravel().tolist(), fill=LASER)
         if len(self.reference) > 1:

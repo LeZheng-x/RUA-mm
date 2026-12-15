@@ -8,6 +8,7 @@ from pathlib import Path
 import yaml
 
 from rl.environment import Config
+from rl.sampling import Sampling
 
 
 @dataclass
@@ -28,6 +29,8 @@ class Run:
     out: str | None = None
     device: str = "cuda:0"
     seed: int = 42
+    eval_seed: int = 104729
+    sampling: dict | None = None
     student: str | None = None
     resume: str | None = None
     evaluate: str | None = None
@@ -51,12 +54,20 @@ class Run:
                 raise ValueError(f"invalid {field.name}={v!r}, expected {field.type}")
             if isinstance(v, str) and not v.strip():
                 raise ValueError(f"{field.name} cannot be empty")
+        if self.seed < 0 or self.eval_seed < 0:
+            raise ValueError("seeds must be non-negative")
+        if self.sampling is not None:
+            self.sampling = asdict(Sampling(**self.sampling))
+            if not self.target and self.seed == self.eval_seed:
+                raise ValueError("use different training and evaluation seeds")
         if sum(bool(v) for v in (self.student, self.resume, self.evaluate)) > 1:
             raise ValueError("choose only one of student, resume and evaluate")
         if self.smoke:
             if self.evaluate:
                 raise ValueError("smoke and evaluate are exclusive")
             self.updates, self.rollout, self.envs, self.execute = 1, 2, 4, 5
+            if self.sampling:
+                self.sampling["paths_per_scene"] = min(self.sampling["paths_per_scene"], 4)
         if self.execute is None:
             self.execute = self.chunk
         if self.eval_envs is None:
@@ -94,6 +105,10 @@ class Run:
             chunk=self.chunk,
             execute=self.execute,
             gamma=self.gamma,
+            seed=self.eval_seed if evaluation else self.seed,
+            sampling=Sampling(**self.sampling)
+            if self.sampling is not None and not self.target
+            else None,
         )
 
     def yaml(self):
@@ -106,6 +121,8 @@ def arguments(argv=None):
     )
     p.add_argument("config", nargs="?", type=Path, help="YAML run settings")
     for field in fields(Run):
+        if field.name == "sampling":
+            continue  # nested mapping is supplied through YAML
         name = "--" + field.name.replace("_", "-")
         if field.type is bool:
             p.add_argument(name, action=argparse.BooleanOptionalAction, default=argparse.SUPPRESS)

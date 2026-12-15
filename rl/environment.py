@@ -12,6 +12,7 @@ from rl.drive import DifferentialDrive, body_xy, wrap
 from rl.lidar import Lidar
 from rl.policy import waypoints
 from rl.reference import references
+from rl.sampling import EpisodeSampler, Sampling
 from rl.scenes import LAYOUTS
 
 
@@ -26,6 +27,8 @@ class Config:
     stride: int = 8
     device: str = "cuda:0"
     gamma: float = 0.998
+    seed: int = 42
+    sampling: Sampling | None = None
 
     def __post_init__(self):
         if self.task not in ("tracking", "navigation") or self.scene not in ("mixed", *LAYOUTS):
@@ -46,7 +49,13 @@ class WholeBody:
         self.cfg = cfg
         n, device = cfg.num_envs, cfg.device
         self.model = build_model(training=True)
-        self.refs = references(self.model, cfg.task, cfg.target, device)
+        self.sampler = EpisodeSampler(self.model, cfg) if cfg.sampling and not cfg.target else None
+        if self.sampler:
+            self.refs = self.sampler.refs.new_empty((n, *self.sampler.refs.shape[1:]))
+        else:
+            self.fixed_refs = references(self.model, cfg.task, cfg.target, device)
+            self.refs = self.fixed_refs.new_empty((n, *self.fixed_refs.shape[1:]))
+        self.rng = torch.Generator(device=device).manual_seed(cfg.seed)
         self.horizon = self.refs.shape[1] - 1 if cfg.task == "tracking" else 1000
         self.sim = Simulation(num_envs=n, cfg=SimulationCfg(), model=self.model, device=device)
         self.d = self.sim.data
@@ -72,13 +81,25 @@ class WholeBody:
         self.sim.reset(ids)
         self.ticks[ids] = 0
         self.tracked[ids] = 0
+        if initial:
+            self.rng.manual_seed(self.cfg.seed)
+            self.layout[ids] = ids % len(LAYOUTS)
         if self.cfg.scene != "mixed":
             self.layout[ids] = list(LAYOUTS).index(self.cfg.scene)
         elif not initial:
-            self.layout[ids] = torch.randint(len(LAYOUTS), ids.shape, device=self.cfg.device)
-        self.d.mocap_pos[ids, :, :2] = self.layouts[self.layout[ids]]
-        self.d.qpos[ids] = self.home
-        self.d.ctrl[ids] = self.home
+            self.layout[ids] = torch.randint(
+                len(LAYOUTS), ids.shape, device=self.cfg.device, generator=self.rng
+            )
+        layout = self.layout[ids]
+        if self.sampler:
+            start, refs, xy, quat = self.sampler.sample(layout, self.rng)
+            self.d.mocap_quat[ids] = quat[:, None, :]
+        else:
+            start, refs, xy = self.home, self.fixed_refs[layout], self.layouts[layout]
+        self.refs[ids] = refs
+        self.d.mocap_pos[ids, :, :2] = xy
+        self.d.qpos[ids] = start
+        self.d.ctrl[ids] = start
         self.drive.reset(ids, self.d.qpos[ids, :3])
         self.sim.forward()
 
@@ -90,7 +111,7 @@ class WholeBody:
         return hit > 0
 
     def target(self, ahead=0):
-        return self.refs[self.layout, (self.ticks + ahead).clamp_max(self.refs.shape[1] - 1)]
+        return self.refs[self.ids, (self.ticks + ahead).clamp_max(self.refs.shape[1] - 1)]
 
     def error(self, ref):
         q = self.d.qpos[:]
