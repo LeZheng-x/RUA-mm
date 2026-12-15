@@ -48,9 +48,12 @@ def collect(env, net, steps):
                 info["collision"],
                 info["done"],
                 info["errors"],
+                info["components"],
             )
         )
-    *inputs, values, rewards, discounts, success, hits, done, errors = map(torch.stack, zip(*rows))
+    *inputs, values, rewards, discounts, success, hits, done, errors, components = map(
+        torch.stack, zip(*rows)
+    )
     _, bootstrap = net(*env.observe())
     adv = advantages(rewards, discounts, values, bootstrap)
     returns = adv + values
@@ -63,6 +66,23 @@ def collect(env, net, steps):
         "base_m": errors[:, :, 0].mean().item(),
         "eef_m": errors[:, :, 2].mean().item(),
     }
+    stats.update(
+        yaw_rad=errors[:, :, 1].mean().item(),
+        eef_rad=errors[:, :, 3].mean().item(),
+        control_steps=inputs[-2].sum().item(),
+    )
+    stats.update(
+        dict(
+            zip(
+                ("reward_task", "reward_clearance", "reward_action", "reward_terminal"),
+                components.mean((0, 1)).tolist(),
+                strict=True,
+            )
+        )
+    )
+    if stats["episodes"]:
+        stats["success_rate"] = stats["successes"] / stats["episodes"]
+        stats["collision_rate"] = stats["collisions"] / stats["episodes"]
     return [v.flatten(0, 1) for v in (*inputs, norm, returns)], stats
 
 
@@ -78,13 +98,28 @@ def update(net, optimizer, batch, epochs, batch_size):
             ratio = delta.clamp(-20, 20).exp()
             approx_kl = ((ratio - 1) - delta).mean().detach()
             if stats and approx_kl.item() > 0.05:
-                return torch.stack(stats).mean(0).tolist()
+                break
             actor = -torch.minimum(ratio * adv, ratio.clamp(0.8, 1.2) * adv).mean()
             critic = 0.5 * (value - returns).square().mean()
             loss = actor + 0.5 * critic - 0.001 * entropy.mean()
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
-            clip_grad_norm_(net.parameters(), 0.5, error_if_nonfinite=True)
+            grad = clip_grad_norm_(net.parameters(), 0.5, error_if_nonfinite=True)
             optimizer.step()
-            stats.append(torch.stack((actor.detach(), critic.detach(), approx_kl)))
-    return torch.stack(stats).mean(0).tolist()
+            stats.append(
+                torch.stack(
+                    (
+                        actor.detach(),
+                        critic.detach(),
+                        approx_kl,
+                        entropy.mean().detach(),
+                        grad,
+                        (ratio.detach().sub(1).abs() > 0.2).float().mean(),
+                    )
+                )
+            )
+        else:
+            continue
+        break
+    keys = ("policy_loss", "value_loss", "kl", "entropy", "grad_norm", "clip_fraction")
+    return dict(zip(keys, torch.stack(stats).mean(0).tolist(), strict=True))

@@ -2,6 +2,8 @@
 
 [全身追踪和终点导航 PPO 训练说明](rl/README.md) 包含 mjlab 独立环境、差速 PID、碰撞体、外部目标格式和小规模 GPU 验证命令。
 
+在仓库根目录运行 `./train.py -- configs/tracking.yaml` 或 `./train.py -- configs/navigation.yaml`。默认开启 TensorBoard 和评测视频，输出在 `runs/` 下。
+
 用 [MuJoCo-LiDAR](https://github.com/discoverse-dev/MuJoCo-LiDAR) 的 CPU 后端在 Z1 Tracer 上仿真 Livox MID-360。默认场景包含地面和三个不同方位的长方体，便于核对点云坐标。
 
 ## 启动仿真

@@ -1,0 +1,32 @@
+# 从仓库根目录执行 python train.py -- configs/tracking.yaml
+task: tracking
+scene: mixed             # gate / left / right / corridor / mixed
+target: null             # 可选的 NPZ 路径，默认使用内置目标
+device: cuda:0
+seed: 42
+envs: 4
+chunk: 50
+execute: 50              # 每次执行的控制步数，5 的倍数
+stride: 8                # 每帧 3000 条雷达射线，设为 1 恢复全量
+
+# 小规模验证。正式训练按需增加 updates、envs 和 rollout。
+updates: 1
+rollout: 4
+epochs: 2
+batch: 16
+lr: 0.00001
+gamma: 0.998
+
+out: null                # 默认 runs/tracking/时间戳
+tensorboard: true
+save_interval: 10
+eval_interval: 50        # 每 50 次更新及最后一次评测，0 关闭周期评测
+eval_envs: 4
+video: true
+video_env: 1             # mixed 下 0 门洞，1 左绕，2 右绕，3 错位通道
+video_fps: 10
+
+# 以下三项最多设置一项，路径相对于启动目录
+student: null
+resume: null
+evaluate: null           # 填入 latest.pt 路径后只评测

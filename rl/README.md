@@ -2,15 +2,39 @@
 
 在项目根目录运行。交互演示沿用根目录的 `.venv`。强化学习使用独立的 `rl/.venv`，锁定 mjlab 1.6.1、MuJoCo 和 MuJoCo-Warp 3.11.0、CUDA 13.0 版 PyTorch 2.11。首次启动 Warp 会缓存编译后的内核。
 
+直接用 YAML 启动。项目根目录里的 `train.py` 会通过 uv 选择训练环境。两条任务命令任选一条即可。
+
 ```bash
 cd /home/moqi/mycodes/GeoPT
-uv sync --project rl --locked
-rl/.venv/bin/python -m unittest rl.checks -v
-rl/.venv/bin/python train.py --task tracking --smoke
-rl/.venv/bin/python train.py --task navigation --smoke
+./train.py -- configs/tracking.yaml
+./train.py -- configs/navigation.yaml
 ```
 
-`--smoke` 使用 4 个并行环境，每次决策执行前 5 个目标，每个环境采样两次决策，检查一次 PPO 更新后的动作头参数和感知梯度，不保存权重。它无法衡量完整任务成功率。项目没有附带训练好的策略。
+已经激活 `rl/.venv` 时也可执行 `python train.py -- configs/tracking.yaml`。两份配置均为小规模验证，使用 4 个并行环境、一次更新，并完整评测四个场景。正式训练时修改 YAML 中的 `updates`、`envs`、`rollout` 和 `batch`。相对路径从启动目录解析。程序会校验字段名和参数类型。旧版命令行参数仍然可用。
+
+每次运行默认在 `runs/<任务>/<时间戳>/` 下保存配置快照 `config.yaml`、训练日志 `metrics.jsonl`、评测日志 `eval.jsonl`、模型和优化器 `latest.pt`、TensorBoard 事件文件以及 `videos/*.mp4`。只评测时不写新权重。
+
+另开终端查看 [TensorBoard](http://localhost:6006)。
+
+```bash
+cd /home/moqi/mycodes/GeoPT
+rl/.venv/bin/tensorboard --logdir runs --port 6006
+```
+
+| YAML 设置 | 含义 |
+| --- | --- |
+| `tensorboard: true` | 每次更新记录总奖励、分项奖励、损失、KL、熵、梯度范数、裁剪比例、学习率、吞吐量、PyTorch 显存与位姿误差。训练成功率与碰撞率只在有完成回合时写入 |
+| `eval_interval: 50` | 每 50 次更新和最后一次更新执行独立评测。设为 0 关闭训练中的评测和录像 |
+| `eval_envs: 4` | 每个独立环境统计首个回合。策略取高斯均值，记录总体及按布局拆分的成功率和碰撞率 |
+| `video: true` | 每次评测录一个回合，含起始和终止画面。1280×720 H.264 MP4 存在 videos 目录，首帧显示在 TensorBoard 的 Images 页 |
+| `video_env: 1` | 录制的环境编号，从 0 开始。mixed 模式下 0、1、2、3 依次为门洞、左绕、右绕和错位通道 |
+| `video_fps: 10` | 每秒采集帧数，可选 1、2、5、10、25、50。雷达保持 10 Hz，渲染帧之间沿用最近一次扫描 |
+| `save_interval: 10` | 每 10 次更新及最后一次更新保存最新权重 |
+| `out: null` | 自动按时间建目录。显式指定同一个目录时会追加日志，并替换同名视频和最新权重 |
+
+视频中蓝色为实际位置，橙色为目标，绿色为雷达回波。追踪显示完整参考路径，导航仅显示终点。俯视图的障碍物轮廓用于评测可视化。Linux 默认用 EGL 离屏渲染，无需打开图形窗口。
+
+`--smoke` 只检查动作头参数变化与感知梯度，跳过日志、权重和视频。要验证完整输出，请直接使用上面的 YAML 启动命令。仓库没有附带训练好的策略。
 
 **任务与场景**
 
@@ -41,15 +65,8 @@ rl/.venv/bin/python train.py --task navigation --scene left --target output/exam
 
 训练时自动对各视觉网格生成局部包围盒，保留网格安装旋转。只启用机器人与场景障碍物接触，按物理步检查，不做自碰撞或地面碰撞判定。包围盒在凹面处偏保守。雷达复用 MuJoCo-LiDAR 的 MID-360 角度表，mjlab 仅扫描环境组，忽略机器人自身遮挡。默认 `--stride 8` 每帧 3000 条射线，设为 1 可恢复 24000 条。物理 500 Hz、控制 50 Hz、雷达 10 Hz。雷达安装方向沿用原始倒装模型，较高或悬空障碍可能进入盲区。
 
-**训练与评估**
+**恢复与单独评测**
 
-以下命令用于正式训练机器，示例规模需根据显存和任务调整。可以用 `--updates` 控制更新次数。每 10 次更新和最后一次更新保存权重和优化器，并写入 `metrics.jsonl`。恢复时从初始环境重新采样，指定原有任务和动作段长度。
+复制训练时保存的 `config.yaml`，在副本中把 `evaluate` 改为要评测的 `latest.pt` 路径，设置 `video: true`，并将 `out` 设为 null。执行 `./train.py -- 你的配置.yaml` 即可单独评测并录制。续训时填写 `resume`，用 `updates` 指定额外更新次数。三个入口 `student`、`resume`、`evaluate` 最多设置一项。
 
-```bash
-rl/.venv/bin/python train.py --task tracking --envs 64 --updates 1000 --rollout 16 --batch 128 --out runs/track
-rl/.venv/bin/python train.py --task navigation --envs 64 --updates 1000 --rollout 16 --batch 128 --execute 5 --out runs/nav
-rl/.venv/bin/python train.py --task navigation --resume runs/nav/latest.pt --execute 5 --updates 100 --out runs/nav
-rl/.venv/bin/python train.py --task navigation --evaluate runs/nav/latest.pt --execute 5 --scene mixed
-```
-
-评估使用高斯均值，每个并行环境统计第一回合，报告成功次数、碰撞次数和各决策段末平均误差。评估需沿用训练时的 `--chunk`、`--execute` 和感知采样设置。建议另行测试未见过的布局，记录成功率、碰撞率和跟踪误差，确认泛化能力。
+恢复从初始环境重新采样，学习率来自保存的优化器。训练与评测保持相同的任务、动作段长度、执行长度与雷达采样设置。追踪配置默认执行 50 步，导航配置默认执行 5 步。单次评测使用每个世界的第一回合，各误差为决策段末的平均值，角度记录为弧度，视频中换算为度。

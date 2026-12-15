@@ -139,15 +139,15 @@ class WholeBody:
             dim=1,
         )
 
-    def step(self, latent):
+    def step(self, latent, on_tick=None):
         cfg = self.cfg
         targets = waypoints(self.d.qpos[:], latent[:, : cfg.execute], self.limits)
-        reward = torch.zeros_like(self.ticks, dtype=torch.float32)
-        discount = torch.ones_like(reward)
+        discount = torch.ones_like(self.ticks, dtype=torch.float32)
         done = torch.zeros_like(self.ticks, dtype=torch.bool)
         success, collision = done.clone(), done.clone()
         used = torch.zeros_like(self.ticks)
         previous = self.errors(self.error(self.target()))
+        components = torch.zeros(len(done), 4, device=done.device)
         for i, command in enumerate(targets.unbind(1)):
             active = ~done
             ctrl = self.drive.step(self.d.qpos[:, :3], command[:, :3])
@@ -178,23 +178,43 @@ class WholeBody:
             win = win & active & ~hit
             # Clearance is a shaping signal from the last measurement, never a scene label.
             near = (0.58 - 5 * self.image.amin(dim=(1, 2))).clamp_min(0)
-            gain = gain - 0.04 * near - 0.001 * latent[:, i].tanh().square().mean(1)
-            reward += discount * (gain * active + 8 * win.float() - 8 * hit.float())
+            components += discount[:, None] * torch.stack(
+                (
+                    gain * active,
+                    -0.04 * near * active,
+                    -0.001 * latent[:, i].tanh().square().mean(1) * active,
+                    8 * (win.float() - hit.float()),
+                ),
+                dim=1,
+            )
             discount *= cfg.gamma
             previous = torch.where(active[:, None], err, previous)
             collision |= hit
             success |= win
             done |= hit | win | timeout
-            if (i + 1) % 5 == 0 and i + 1 < cfg.execute:
+            if (i + 1) % 5 == 0 and (i + 1 < cfg.execute or on_tick is not None):
+                scan_start = self.lidar.pattern.start
                 self.image = self.lidar.scan(self.sim)
+            if on_tick is not None:
+                on_tick(self, success, collision, done)
         # Terminal samples are masked for the rest of their chunk and reset once.
         ids = done.nonzero().flatten()
         if ids.numel():
             self.reset(ids)
-        self.image = self.lidar.scan(self.sim)
+            if on_tick is not None:
+                # Reuse the same angular sample for any just-reset worlds.
+                self.lidar.pattern.start = scan_start
+        if on_tick is None or ids.numel():
+            self.image = self.lidar.scan(self.sim)
         return (
-            reward,
+            components.sum(1),
             discount * (~done),
             used,
-            {"success": success, "collision": collision, "done": done, "errors": previous},
+            {
+                "success": success,
+                "collision": collision,
+                "done": done,
+                "errors": previous,
+                "components": components,
+            },
         )

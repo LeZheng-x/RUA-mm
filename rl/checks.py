@@ -15,6 +15,7 @@ from rl.lidar import range_image
 from rl.ppo import advantages, likelihood
 from rl.reference import demo, load_poses
 from rl.scenes import LAYOUTS
+from rl.settings import Run, arguments
 
 
 class Contracts(unittest.TestCase):
@@ -31,6 +32,19 @@ class Contracts(unittest.TestCase):
             self.assertLessEqual((wheels - drive.wheels).abs().max(), 0.40001)
         self.assertGreater(pose[0, 1], 0.4)
         self.assertGreater(pose[1, 0], 0.85)
+
+    def test_yaml_launch(self):
+        cfg = arguments(["--", "configs/navigation.yaml"])
+        self.assertTrue(cfg.video and cfg.tensorboard)
+        self.assertEqual(cfg.environment().task, "navigation")
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "run.yaml"
+            path.write_text(cfg.yaml())
+            self.assertEqual(arguments([str(path)]), cfg)
+        with self.assertRaises(ValueError):
+            Run("navigation", eval_envs=2, video=True, video_env=2)
+        with self.assertRaises(ValueError):
+            Run("tracking", evaluate="checkpoint.pt", resume="checkpoint.pt")
 
     def test_nearest_return(self):
         points = torch.tensor(
@@ -98,7 +112,21 @@ class Vectorized(unittest.TestCase):
         env.refs[1, 0, 3:6] = env.d.xpos[1, env.tip]
         env.refs[1, 0, 6:] = env.d.xquat[1, env.tip]
         action = torch.zeros((4, 50, 9), device=env.cfg.device)
-        reward, discount, used, info = env.step(action)
+        frames = []
+
+        def capture(world, success, collision, done):
+            if not frames:
+                frames.append(
+                    (world.ticks.clone(), world.d.mocap_pos[0, 0, 0].item(), done.clone())
+                )
+
+        start = env.lidar.pattern.start
+        reward, discount, used, info = env.step(action, on_tick=capture)
+        self.assertEqual(frames[0][0].tolist(), [1, 1, 1, 1])
+        self.assertAlmostEqual(frames[0][1], 0.48, places=4)
+        self.assertEqual(frames[0][2].tolist(), [True, True, False, False])
+        self.assertEqual(env.lidar.pattern.start, start + env.lidar.pattern.samples)
+        torch.testing.assert_close(info["components"].sum(1), reward)
         self.assertEqual(info["collision"].tolist(), [True, False, False, False])
         self.assertEqual(info["success"].tolist(), [False, True, False, False])
         self.assertEqual(used.tolist(), [1, 1, 5, 5])
