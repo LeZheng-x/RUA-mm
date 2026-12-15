@@ -11,6 +11,7 @@ import mujoco
 import numpy as np
 from mujoco_lidar import LivoxGenerator, MjLidarWrapper
 
+from controls import GUIDE, OVERLAY, Keyboard, Teleop
 from model import ENV_GROUP, SITE, build_model
 
 
@@ -67,23 +68,27 @@ def draw_points(scene: mujoco.MjvScene, points: np.ndarray) -> None:
 
 
 @contextmanager
-def open_viewer(model: mujoco.MjModel, data: mujoco.MjData):
+def open_viewer(model: mujoco.MjModel, data: mujoco.MjData, keyboard: Keyboard):
     from mujoco.viewer import launch_passive
 
     # In MuJoCo 3.17 close() only requests shutdown. Wait for the render thread
     # to release its context before Python's exit handlers terminate GLFW.
     before = set(threading.enumerate())
-    viewer = launch_passive(model, data, show_left_ui=False, show_right_ui=True)
+    viewer = launch_passive(
+        model, data, key_callback=keyboard.on_key, show_left_ui=False, show_right_ui=True
+    )
     render_threads = set(threading.enumerate()) - before
     try:
         with viewer:
             with viewer.lock():
+                keyboard.viewer = viewer
                 viewer.cam.lookat[:] = [0.15, 0, 0.25]
                 viewer.cam.distance = 2.9
                 viewer.cam.azimuth = 120
                 viewer.cam.elevation = -24
             yield viewer
     finally:
+        keyboard.viewer = None
         for thread in render_threads:
             if thread.daemon:
                 thread.join(timeout=5)
@@ -91,8 +96,15 @@ def open_viewer(model: mujoco.MjModel, data: mujoco.MjData):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--viewer", action="store_true", help="Open the interactive MuJoCo viewer")
-    parser.add_argument("--frames", type=int, help="Default: one frame, or unlimited with --viewer")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--viewer", dest="viewer", action="store_true", help="Open the viewer (default)"
+    )
+    mode.add_argument(
+        "--headless", dest="viewer", action="store_false", help="Run without a window"
+    )
+    parser.set_defaults(viewer=True)
+    parser.add_argument("--frames", type=int, help="Scan count (unlimited in viewer, one headless)")
     parser.add_argument("--output", type=Path, help="Write the last complete scan to a .npz file")
     args = parser.parse_args()
     if args.frames is not None and args.frames < 1:
@@ -100,38 +112,75 @@ def main() -> None:
     if args.output and args.output.suffix != ".npz":
         parser.error("--output must end in .npz")
 
+    print(GUIDE, flush=True)
+    if args.viewer:
+        import glfw
+
+        if not glfw.init():
+            parser.error("无法打开图形窗口。无界面运行请添加 --headless。")
+    else:
+        print("当前为 --headless 模式，键盘控制已关闭。")
     model = build_model()
     data = mujoco.MjData(model)
     mujoco.mj_resetDataKeyframe(model, data, model.key("home").id)
     mujoco.mj_forward(model, data)
     sensor = Mid360(model)
 
-    context = open_viewer(model, data) if args.viewer else nullcontext()
+    keyboard = Keyboard()
+    controller = Teleop(model)
+    context = open_viewer(model, data, keyboard) if args.viewer else nullcontext()
     if not args.viewer:
         args.frames = args.frames or 1
 
-    # Ten scans per simulated second, independent of rendering speed.
-    steps = round(0.1 / model.opt.timestep)
+    # Keep LiDAR at 10 Hz and sample controls at 50 Hz in the interactive viewer.
+    scan_steps = round(0.1 / model.opt.timestep)
+    tick_steps = round(0.02 / model.opt.timestep) if args.viewer else scan_steps
+    dt = tick_steps * model.opt.timestep
+    index = 0
+    steps = 0
+    guide_visible = None
+    base_xy = data.body("base_link_z").xpos[:2]
+    previous_xy = base_xy.copy()
     with context as viewer:
-        index = 0
-        while args.frames is None or index < args.frames:
-            if viewer and not viewer.is_running():
-                break
+        while not viewer or viewer.is_running():
             start = time.monotonic()
-            if index:
-                mujoco.mj_step(model, data, nstep=steps)
-                mujoco.mj_forward(model, data)
-            scan = sensor.scan(data)
-            index += 1
-            if index == 1 or index == args.frames:
-                print(
-                    f"MID-360  t={scan.time_s:.2f}s  {len(scan.xyz_world)}/{len(scan.ranges)} valid"
-                )
             if viewer:
                 with viewer.lock():
-                    draw_points(viewer.user_scn, scan.xyz_world)
+                    if not viewer.is_running():
+                        break
+                    # Preserve mouse pan and zoom as the chassis moves.
+                    viewer.cam.lookat[:2] += base_xy - previous_xy
+                    previous_xy[:] = base_xy
+                    keys, action = keyboard.read()
+                    show = keyboard.show_guide
+                controller.update(data, keys, action, dt)
+                if guide_visible != show:
+                    if show:
+                        viewer.set_texts(OVERLAY)
+                    else:
+                        viewer.clear_texts()
+                    guide_visible = show
+
+            if steps % scan_steps == 0:
+                scan = sensor.scan(data)
+                index += 1
+                if index == 1 or index == args.frames:
+                    print(
+                        f"MID-360  t={scan.time_s:.2f}s  "
+                        f"{len(scan.xyz_world)}/{len(scan.ranges)} valid"
+                    )
+                if viewer:
+                    with viewer.lock():
+                        draw_points(viewer.user_scn, scan.xyz_world)
+            if viewer:
                 viewer.sync()
-                time.sleep(max(0, steps * model.opt.timestep - (time.monotonic() - start)))
+            if index == args.frames:
+                break
+            mujoco.mj_step(model, data, nstep=tick_steps)
+            mujoco.mj_forward(model, data)
+            steps += tick_steps
+            if viewer:
+                time.sleep(max(0, dt - (time.monotonic() - start)))
 
     if args.output and index:
         args.output.parent.mkdir(parents=True, exist_ok=True)
