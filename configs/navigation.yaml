@@ -1,24 +1,22 @@
 # 从仓库根目录执行 python train.py -- configs/navigation.yaml
 task: navigation
-scene: mixed             # gate / left / right / corridor / mixed
+scene: field             # field / gate / left / right / corridor / mixed
 target: null             # 指定 NPZ 后，按原始坐标播放并从 home 初始化
 device: cuda:0
 seed: 42
 eval_seed: 104729        # 独立且固定的评测样本
 envs: 2048
 
-# 每个布局预生成通过碰撞检查的轨迹。每次重置抽样并随机平移、旋转整个场景。
+# 预生成障碍场，通过整条路径碰撞检查。每次重置随机抽取场景和穿越方向。
 sampling:
-  paths_per_scene: 128
-  min_distance: 2.4      # 起终点直线距离下限，米
-  max_distance: 4.0
-  lateral: 0.55          # 起终点侧向偏移上限，米
-  heading: 0.65          # 起终点相对路径主方向的偏航上限，弧度
-  arm_scale: 1.0         # 六关节采样范围倍率
-  obstacle_jitter: 0.12  # 每个障碍物沿局部 X、Y 的位置扰动上限，米
-  world_shift: 1.5       # 路径中点的世界坐标范围，米
-  world_yaw: 3.14159265  # 场景绕竖直轴的旋转上限，弧度
+  paths_per_scene: 1024
+  field_size: 5.6        # 正方形采样区域边长，米
+  edge_width: 0.30       # 起终点中心距对边 0.12 至 0.42 米
+  lateral: 2.25          # 沿边缘的随机偏移上限，米
+  heading: 0.90          # 相对穿越方向的偏航上限，弧度
+  arm_scale: 1.0
 
+eef_rot_tol: 0.12        # 末端三维旋转误差上限，弧度
 chunk: 50
 execute: 15              # 每 0.3 秒重新规划，执行步数为 5 的倍数
 stride: 8                # 每帧 3000 条雷达射线，设为 1 恢复全量
@@ -37,10 +35,11 @@ save_interval: 50
 eval_interval: 50        # 每 50 次更新及最后一次评测，0 关闭周期评测
 eval_envs: 32
 video: true
-video_env: 0             # mixed 下 0 门洞，1 左绕，2 右绕，3 错位通道
+video_interval: 200      # 按累计更新次数，须为 eval_interval 的正整数倍
+video_env: null          # 按顺序轮换评测样本，填整数则固定编号
 video_fps: 10
 
 # 以下三项最多设置一项，路径相对于启动目录
 student: null
-resume: null
+ckpt_path: null          # 填入 latest.pt 恢复策略、优化器和更新计数，updates 为追加次数
 evaluate: null           # 填入 latest.pt 路径后只评测

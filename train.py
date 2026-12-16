@@ -6,7 +6,7 @@ import os
 import sys
 import time
 from contextlib import nullcontext
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -21,7 +21,6 @@ from torch.utils.tensorboard import SummaryWriter
 from rl.environment import WholeBody
 from rl.policy import Policy
 from rl.ppo import collect, update
-from rl.scenes import LAYOUTS
 from rl.settings import arguments
 from rl.video import record
 
@@ -51,8 +50,12 @@ def evaluate(env, net, args, out, writer, step):
     hits = torch.zeros_like(active)
     errors = torch.zeros(4, device=env.cfg.device)
     count = 0
-    path = out / "videos" / f"{args.task}_{step:06d}_env{args.video_env}.mp4"
-    context = record(env, args, step, path) if args.video else nullcontext()
+    index = args.video_index(step)
+    path = out / "videos" / f"{args.task}_{step:06d}_env{index}.mp4"
+    context = (
+        record(env, replace(args, video_env=index), step, path)
+        if index is not None else nullcontext()
+    )
     with context as movie:
         for _ in range(0, env.horizon, env.cfg.execute):
             dist, _ = net(*env.observe())
@@ -74,7 +77,7 @@ def evaluate(env, net, args, out, writer, step):
     stats.update(
         dict(zip(("base_m", "yaw_rad", "eef_m", "eef_rad"), (errors / count).tolist(), strict=True))
     )
-    for i, name in enumerate(LAYOUTS):
+    for i, name in enumerate(env.layout_names):
         mask = layouts == i
         if mask.any():
             stats[f"{name}/success_rate"] = wins[mask].float().mean().item()
@@ -142,13 +145,14 @@ def main():
     start = 0
     if args.student:
         net.import_student(args.student)
-    if args.resume or args.evaluate:
-        ckpt = torch.load(args.resume or args.evaluate, map_location="cpu", weights_only=True)
+    resume = args.ckpt_path or args.resume
+    if resume or args.evaluate:
+        ckpt = torch.load(resume or args.evaluate, map_location="cpu", weights_only=True)
         if ckpt["config"]["task"] != args.task or ckpt["config"]["chunk"] != args.chunk:
             raise ValueError("checkpoint task or chunk differs from run settings")
         net.load_state_dict(ckpt["policy"])
         start = ckpt["update"]
-        if args.resume:
+        if resume:
             opt.load_state_dict(ckpt["optimizer"])
         del ckpt
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")

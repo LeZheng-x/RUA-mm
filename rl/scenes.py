@@ -15,7 +15,18 @@ LAYOUTS = {
 BOX = (0.18, 0.43, 0.55)
 
 
-def add_training_geometry(spec):
+DIRECTIONS = ("west_east", "south_north", "east_west", "north_south")
+# Full dimensions in metres. Shared geometry lets GPU worlds use different poses
+# without changing collision or ray-casting model buffers during resets.
+FIELD_BOXES = np.array([
+    [0.26, 0.26, 1.75], [0.32, 0.32, 1.35], [0.24, 0.30, 1.55],
+    [0.58, 0.46, 0.32], [0.70, 0.38, 0.48], [0.38, 0.40, 0.36],
+    [0.22, 1.05, 1.20], [0.28, 0.86, 0.68], [0.20, 0.92, 1.60],
+    [0.66, 0.62, 1.45], [0.50, 0.54, 0.85], [0.44, 0.36, 1.05],
+])
+
+
+def add_training_geometry(spec, *, field=False):
     # Use a single conservative bounding box per visual, in the visual's local frame.
     # Keep the original collision shapes for inertia inference only.
     for geom in list(spec.geoms):
@@ -47,12 +58,16 @@ def add_training_geometry(spec):
             conaffinity=1,
             rgba=[1, 0.3, 0.1, 0.25],
         )
-    for i, xy in enumerate(LAYOUTS["gate"]):
-        wall = spec.worldbody.add_body(name=f"wall{i}", mocap=True, pos=[*xy, BOX[2]])
+    if field:
+        spec.visual.headlight.ambient[:] = [0.5, 0.5, 0.5]
+    sizes = FIELD_BOXES / 2 if field else [BOX, BOX]
+    for i, size in enumerate(sizes):
+        xy = (0, 0) if field else LAYOUTS["gate"][i]
+        wall = spec.worldbody.add_body(name=f"wall{i}", mocap=True, pos=[*xy, size[2]])
         wall.add_geom(
             name=f"obstacle{i}",
             type=mujoco.mjtGeom.mjGEOM_BOX,
-            size=BOX,
+            size=size,
             contype=1,
             conaffinity=2,
             group=0,

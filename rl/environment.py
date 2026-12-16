@@ -13,7 +13,7 @@ from rl.lidar import Lidar
 from rl.policy import waypoints
 from rl.reference import references
 from rl.sampling import EpisodeSampler, Sampling
-from rl.scenes import LAYOUTS
+from rl.scenes import DIRECTIONS, LAYOUTS
 
 
 @dataclass
@@ -28,11 +28,16 @@ class Config:
     device: str = "cuda:0"
     gamma: float = 0.998
     seed: int = 42
+    eef_rot_tol: float = 0.25
     sampling: Sampling | None = None
 
     def __post_init__(self):
-        if self.task not in ("tracking", "navigation") or self.scene not in ("mixed", *LAYOUTS):
+        if not 0 < self.eef_rot_tol <= torch.pi:
+            raise ValueError("eef_rot_tol must be in (0, pi]")
+        if self.task not in ("tracking", "navigation") or self.scene not in ("mixed", "field", *LAYOUTS):
             raise ValueError("invalid task or scene")
+        if self.scene == "field" and (self.task != "navigation" or not self.sampling or self.target):
+            raise ValueError("field requires navigation sampling without a fixed target")
         if (
             self.num_envs < 1
             or self.stride < 1
@@ -48,7 +53,8 @@ class WholeBody:
     def __init__(self, cfg):
         self.cfg = cfg
         n, device = cfg.num_envs, cfg.device
-        self.model = build_model(training=True)
+        self.layout_names = DIRECTIONS if cfg.scene == "field" else tuple(LAYOUTS)
+        self.model = build_model(training=True, field=cfg.scene == "field")
         self.sampler = EpisodeSampler(self.model, cfg) if cfg.sampling and not cfg.target else None
         if self.sampler:
             self.refs = self.sampler.refs.new_empty((n, *self.sampler.refs.shape[1:]))
@@ -68,7 +74,7 @@ class WholeBody:
         )
         self.layouts = torch.tensor(list(LAYOUTS.values()), device=device)
         self.ids = torch.arange(n, device=device)
-        self.layout = self.ids % len(LAYOUTS)
+        self.layout = self.ids % len(self.layout_names)
         self.ticks = torch.zeros_like(self.ids)
         self.tracked = torch.zeros_like(self.ids)
         self.nacon = wp.to_torch(self.sim.wp_data.nacon)
@@ -83,17 +89,17 @@ class WholeBody:
         self.tracked[ids] = 0
         if initial:
             self.rng.manual_seed(self.cfg.seed)
-            self.layout[ids] = ids % len(LAYOUTS)
-        if self.cfg.scene != "mixed":
+            self.layout[ids] = ids % len(self.layout_names)
+        if self.cfg.scene not in ("mixed", "field"):
             self.layout[ids] = list(LAYOUTS).index(self.cfg.scene)
         elif not initial:
             self.layout[ids] = torch.randint(
-                len(LAYOUTS), ids.shape, device=self.cfg.device, generator=self.rng
+                len(self.layout_names), ids.shape, device=self.cfg.device, generator=self.rng
             )
         layout = self.layout[ids]
         if self.sampler:
             start, refs, xy, quat = self.sampler.sample(layout, self.rng)
-            self.d.mocap_quat[ids] = quat[:, None, :]
+            self.d.mocap_quat[ids] = quat
         else:
             start, refs, xy = self.home, self.fixed_refs[layout], self.layouts[layout]
         self.refs[ids] = refs
@@ -185,7 +191,7 @@ class WholeBody:
             hit = (contact | self.contacts()) & active
             err = self.errors(self.error(self.target()))
             xy, yaw, pos, rot = err.unbind(1)
-            reached = (xy < 0.12) & (yaw < 0.18) & (pos < 0.10) & (rot < 0.25)
+            reached = (xy < 0.12) & (yaw < 0.18) & (pos < 0.10) & (rot < cfg.eef_rot_tol)
             self.tracked += (active & reached).long()
             timeout = self.ticks >= self.horizon
             score = xy + 0.25 * yaw + pos + 0.2 * rot

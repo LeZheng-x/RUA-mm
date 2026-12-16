@@ -15,7 +15,7 @@ from rl.lidar import range_image
 from rl.ppo import advantages, likelihood
 from rl.reference import demo, load_poses
 from rl.sampling import EpisodeSampler, Sampling
-from rl.scenes import LAYOUTS
+from rl.scenes import FIELD_BOXES, LAYOUTS
 from rl.settings import Run, arguments
 
 
@@ -37,6 +37,11 @@ class Contracts(unittest.TestCase):
     def test_yaml_launch(self):
         cfg = arguments(["--", "configs/navigation.yaml"])
         self.assertTrue(cfg.video and cfg.tensorboard)
+        self.assertEqual([cfg.video_index(i) for i in (50, 200, 250, 400, 800, 1000)],
+                         [None, 0, None, 1, 3, 4])
+        self.assertIsNone(cfg.ckpt_path)
+        with self.assertRaises(ValueError):
+            Run("navigation", ckpt_path="a.pt", resume="b.pt")
         self.assertEqual(cfg.environment().task, "navigation")
         self.assertNotEqual(cfg.environment().seed, cfg.environment(evaluation=True).seed)
         self.assertIsNone(
@@ -80,7 +85,7 @@ class Contracts(unittest.TestCase):
 
     def test_random_references(self):
         model = build_model(training=True)
-        sampling = Sampling(paths_per_scene=4)
+        sampling = Sampling(paths_per_scene=4, obstacle_yaw=0.65)
         layouts = torch.arange(32) % len(LAYOUTS)
 
         def draw(task, seed):
@@ -89,6 +94,7 @@ class Contracts(unittest.TestCase):
             return sampler.sample(layouts, torch.Generator().manual_seed(seed))
 
         start, ref, walls, quat = draw("tracking", 42)
+        self.assertFalse(torch.equal(quat[:, 0], quat[:, 1]))
         # Same scenarios, but navigation exposes only the final pose.
         nav_start, goal, nav_walls, nav_quat = draw("navigation", 42)
         torch.testing.assert_close(
@@ -146,6 +152,27 @@ class Contracts(unittest.TestCase):
 
 @unittest.skipUnless(torch.cuda.is_available(), "requires CUDA")
 class Vectorized(unittest.TestCase):
+    def test_field_crossings(self):
+        cfg = arguments(["--smoke", "configs/navigation.yaml"]).environment()
+        env = WholeBody(cfg)
+        self.assertEqual(env.model.nmocap, len(FIELD_BOXES))
+        half = cfg.sampling.field_size / 2
+        axes = torch.tensor([[1, 0], [0, 1], [-1, 0], [0, -1]], device=cfg.device)
+        for point in (-env.d.qpos[:, :2], env.refs[:, 0, :2]):
+            margin = half - (point * axes).sum(1)
+            self.assertTrue(((margin >= 0.1199) & (margin <= 0.421)).all())
+        boxes = env.d.mocap_pos[:].cpu().numpy().copy()
+        np.testing.assert_allclose(boxes[0, :, 2], FIELD_BOXES[:, 2] / 2)
+        radii = np.linalg.norm(FIELD_BOXES[:, :2], axis=1) / 2
+        xy = boxes[:, :, :2]
+        self.assertTrue((np.abs(xy) + radii[None, :, None] <= half).all())
+        distances = np.linalg.norm(xy[:, :, None] - xy[:, None], axis=-1)
+        self.assertTrue((distances + np.eye(len(radii)) * 2 > radii[:, None] + radii).all())
+        self.assertFalse(env.contacts().any())
+        self.assertTrue((env.image < 1).flatten(1).any(1).all())
+        env.reset(env.ids, initial=True)
+        np.testing.assert_allclose(env.d.mocap_pos[:].cpu().numpy(), boxes)
+
     def test_partial_reset_and_replay(self):
         env = WholeBody(Config("tracking", sampling=Sampling(paths_per_scene=3)))
 
@@ -176,7 +203,7 @@ class Vectorized(unittest.TestCase):
         torch.testing.assert_close(snapshot(), before)
 
     def test_navigation_and_reset(self):
-        env = WholeBody(Config("navigation", execute=5))
+        env = WholeBody(Config("navigation", execute=5, eef_rot_tol=0.12))
         self.assertEqual(env.refs.shape[1], 1)
         self.assertFalse(env.contacts().any())
         # One immediate collision, one exact goal and two ongoing episodes.
@@ -186,6 +213,11 @@ class Vectorized(unittest.TestCase):
         env.refs[1, 0, :3] = env.d.qpos[1, :3]
         env.refs[1, 0, 3:6] = env.d.xpos[1, env.tip]
         env.refs[1, 0, 6:] = env.d.xquat[1, env.tip]
+        # Same pose except for a 0.20 rad rotation about the local z axis.
+        env.refs[2] = env.refs[1]
+        w, x, y, z = env.refs[2, 0, 6:].unbind()
+        q = torch.stack((-z, y, -x, w))
+        env.refs[2, 0, 6:] = np.cos(0.1) * env.refs[2, 0, 6:] + np.sin(0.1) * q
         action = torch.zeros((4, 50, 9), device=env.cfg.device)
         frames = []
 

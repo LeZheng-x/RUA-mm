@@ -58,7 +58,7 @@ def robot_spec() -> mujoco.MjSpec:
     return spec
 
 
-def build_model(*, training: bool = False) -> mujoco.MjModel:
+def build_model(*, training: bool = False, field: bool = False) -> mujoco.MjModel:
     spec = robot_spec()
     spec.option.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
     # Hold the supplied posture with position controls for the MuJoCo viewer.
@@ -95,7 +95,7 @@ def build_model(*, training: bool = False) -> mujoco.MjModel:
     if training:
         from rl.scenes import add_training_geometry
 
-        add_training_geometry(spec)
+        add_training_geometry(spec, field=field)
         return spec.compile()
     for name, pos, half_size, rgb in [
         ("front", [1.4, 0, 0.4], [0.2, 0.35, 0.4], [0.16, 0.48, 0.60]),

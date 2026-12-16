@@ -7,7 +7,6 @@ import mujoco
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from rl.scenes import BOX, LAYOUTS
 
 INK = "#101B29"
 WHITE = "#F2F6FA"
@@ -33,7 +32,7 @@ class Rollout:
         self.renderer = renderer
         self.encoder = encoder
         self.cpu = mujoco.MjData(env.model)
-        self.scene = list(LAYOUTS)[env.layout[self.index].item()]
+        self.scene = env.layout_names[env.layout[self.index].item()]
         self.reference = env.refs[self.index].cpu().numpy().copy()
         self.step = step
         self.frames = 0
@@ -43,6 +42,11 @@ class Rollout:
         self.cam.distance = 3.05
         self.cam.azimuth = 111
         self.cam.elevation = -26
+        if env.cfg.scene == "field":
+            self.cam.distance = env.cfg.sampling.field_size * 1.65
+            self.cam.azimuth = 90
+            self.cam.elevation = -72
+            self.cam.lookat[:] = [0, 0, 0.5]
         self.fonts = [font(15), font(18, True), font(23, True)]
         self.opt = mujoco.MjvOption()
         self.opt.geomgroup[3] = 0
@@ -73,7 +77,8 @@ class Rollout:
         mujoco.mj_forward(env.model, d)
         ref = self.reference[min(t, len(self.reference) - 1)]
         err = env.errors(env.error(env.target()))[j].cpu().numpy()
-        self.cam.lookat[:] = [d.qpos[0] + 0.23, d.qpos[1], 0.28]
+        if env.cfg.scene != "field":
+            self.cam.lookat[:] = [d.qpos[0] + 0.23, d.qpos[1], 0.28]
         self.renderer.update_scene(d, camera=self.cam, scene_option=self.opt)
         scene = self.renderer.scene
         data = env.lidar.sensor.data
@@ -152,11 +157,13 @@ class Rollout:
         for k in range(0, 312, 40):
             pen.line((k, 0, k, 312), fill="#1F3347")
             pen.line((0, k, 312, k), fill="#1F3347")
-        corners = np.array([[-1, -1], [-1, 1], [1, 1], [1, -1]]) * BOX[:2]
-        for xy, quat in zip(self.cpu.mocap_pos[:, :2], self.cpu.mocap_quat, strict=True):
+        corners = np.array([[-1, -1], [-1, 1], [1, 1], [1, -1]])
+        poses = zip(self.cpu.mocap_pos[:, :2], self.cpu.mocap_quat, strict=True)
+        for i, (xy, quat) in enumerate(poses):
+            size = self.env.model.geom(f"obstacle{i}").size[:2]
             rotation = np.empty(9)
             mujoco.mju_quat2Mat(rotation, quat)
-            polygon = project(corners @ rotation.reshape(3, 3)[:2, :2].T + xy)
+            polygon = project((corners * size) @ rotation.reshape(3, 3)[:2, :2].T + xy)
             pen.polygon(polygon.ravel().tolist(), fill="#44657B")
         if len(points):
             pen.point(project(points[:, :2]).ravel().tolist(), fill=LASER)
