@@ -48,7 +48,7 @@ class Contracts(unittest.TestCase):
             arguments(["--target", "goal.npz", "configs/navigation.yaml"]).environment().sampling
         )
         with self.assertRaises(ValueError):
-            Run("tracking", sampling={"max_distance": 2.0})
+            Run("navigation", sampling={"max_distance": 2.0})
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "run.yaml"
             path.write_text(cfg.yaml())
@@ -56,7 +56,7 @@ class Contracts(unittest.TestCase):
         with self.assertRaises(ValueError):
             Run("navigation", eval_envs=2, video=True, video_env=2)
         with self.assertRaises(ValueError):
-            Run("tracking", evaluate="checkpoint.pt", resume="checkpoint.pt")
+            Run("navigation", evaluate="checkpoint.pt", resume="checkpoint.pt")
 
     def test_nearest_return(self):
         points = torch.tensor(
@@ -88,20 +88,15 @@ class Contracts(unittest.TestCase):
         sampling = Sampling(paths_per_scene=4, obstacle_yaw=0.65)
         layouts = torch.arange(32) % len(LAYOUTS)
 
-        def draw(task, seed):
-            config = Config(task, device="cpu", seed=seed, sampling=sampling)
+        def draw(seed):
+            config = Config("navigation", device="cpu", seed=seed, sampling=sampling)
             sampler = EpisodeSampler(model, config)
             return sampler.sample(layouts, torch.Generator().manual_seed(seed))
 
-        start, ref, walls, quat = draw("tracking", 42)
+        start, goal, walls, quat = draw(42)
         self.assertFalse(torch.equal(quat[:, 0], quat[:, 1]))
-        # Same scenarios, but navigation exposes only the final pose.
-        nav_start, goal, nav_walls, nav_quat = draw("navigation", 42)
-        torch.testing.assert_close(
-            (nav_start, goal, nav_walls, nav_quat), (start, ref[:, -1:], walls, quat)
-        )
-        self.assertFalse(torch.equal(draw("navigation", 43)[0], start))
-        torch.testing.assert_close(start[:, :3], ref[:, 0, :3])
+        torch.testing.assert_close(draw(42), (start, goal, walls, quat))
+        self.assertFalse(torch.equal(draw(43)[0], start))
         distance = (start[:, :2] - goal[:, 0, :2]).norm(dim=1)
         self.assertTrue(
             ((distance >= sampling.min_distance) & (distance <= sampling.max_distance)).all()
@@ -119,35 +114,30 @@ class Contracts(unittest.TestCase):
             data.mocap_quat[:] = quat[i].numpy()
             mujoco.mj_forward(model, data)
             self.assertEqual(data.ncon, 0)
-            tip = data.body("gripper")
-            np.testing.assert_allclose(tip.xpos, ref[i, 0, 3:6].numpy(), atol=2e-6)
-            self.assertAlmostEqual(abs(np.dot(tip.xquat, ref[i, 0, 6:].numpy())), 1.0, places=5)
+            self.assertAlmostEqual(np.linalg.norm(goal[i, 0, 6:].numpy()), 1.0, places=5)
 
     def test_reference_and_collision(self):
         m = build_model(training=True)
         d = mujoco.MjData(m)
+        rows = demo(m)
+        mujoco.mj_resetDataKeyframe(m, d, 0)
+        d.qpos[:3] = rows[0, :3]
+        d.qpos[3:] += [0.18, 0.12, -0.15, 0.12, 0.15, 0.2]
         for name, boxes in LAYOUTS.items():
-            rows = demo(m, name, 100)
-            mujoco.mj_resetDataKeyframe(m, d, 0)
             d.mocap_pos[:, :2] = boxes
-            for i, row in enumerate(rows):
-                d.qpos[:3] = row[:3]
-                u = i / 100
-                d.qpos[3:] = m.key("home").qpos[3:] + np.array(
-                    [0.18, 0.12, -0.15, 0.12, 0.15, 0.2]
-                ) * u * u * (3 - 2 * u)
-                mujoco.mj_forward(m, d)
-                self.assertEqual(d.ncon, 0, name)
-                np.testing.assert_allclose(d.body("gripper").xpos, row[3:6], atol=1e-5)
+            mujoco.mj_forward(m, d)
+            self.assertEqual(d.ncon, 0, name)
+            np.testing.assert_allclose(d.body("gripper").xpos, rows[0, 3:6], atol=1e-5)
         d.mocap_pos[0, :2] = d.qpos[:2]
         mujoco.mj_forward(m, d)
         self.assertGreater(d.ncon, 0)
         with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "track.npz"
+            path = Path(folder) / "goal.npz"
             np.savez(path, base=rows[:, :3], eef=rows[:, 3:])
-            np.testing.assert_allclose(load_poses(path, "tracking"), rows, atol=1e-6)
+            np.testing.assert_allclose(load_poses(path), rows, atol=1e-6)
+            np.savez(path, base=rows[[0, 0], :3], eef=rows[[0, 0], 3:])
             with self.assertRaises(ValueError):
-                load_poses(path, "navigation")
+                load_poses(path)
 
 
 @unittest.skipUnless(torch.cuda.is_available(), "requires CUDA")
@@ -174,7 +164,7 @@ class Vectorized(unittest.TestCase):
         np.testing.assert_allclose(env.d.mocap_pos[:].cpu().numpy(), boxes)
 
     def test_partial_reset_and_replay(self):
-        env = WholeBody(Config("tracking", sampling=Sampling(paths_per_scene=3)))
+        env = WholeBody(Config("navigation", sampling=Sampling(paths_per_scene=3)))
 
         def snapshot():
             return tuple(
@@ -196,9 +186,7 @@ class Vectorized(unittest.TestCase):
             torch.testing.assert_close(old[[0, 3]], new[[0, 3]])
         self.assertTrue((before[2][1:3, :2] != after[2][1:3, :2]).any(dim=1).all())
         self.assertFalse(env.contacts().any())
-        torch.testing.assert_close(
-            env.error(env.target()), torch.zeros((4, 9), device=env.cfg.device), atol=2e-5, rtol=0
-        )
+        self.assertTrue((env.error(env.target())[:, :2].norm(dim=1) > 2).all())
         env.reset(env.ids, initial=True)
         torch.testing.assert_close(snapshot(), before)
 

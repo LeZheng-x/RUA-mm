@@ -1,0 +1,246 @@
+"""Check the interactive model in CPU MuJoCo without a display or weights."""
+
+import unittest
+from unittest.mock import Mock, patch
+
+import mujoco
+import numpy as np
+
+from grasp.astar import clearance, plan, valid_goal
+from grasp.control import DT, Session
+from grasp.scene import (
+    BASKET,
+    BOXES,
+    CLEARANCE,
+    DOCK,
+    LAYOUTS,
+    OBJECT,
+    PLACE_DOCK,
+    PLACE_TABLE,
+    START,
+    TABLE,
+)
+from grasp.trajectory import trajectory
+from model import build_model
+
+
+class GraspTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.model = build_model(grasp=True)
+
+    def setUp(self):
+        self.session = Session(self.model)
+        self.data = self.session.data
+
+    def perform(self, *actions, fine=False):
+        for action in actions:
+            self.session.command(action, fine)
+        for _ in range(200):
+            self.session.tick()
+            if not self.session.pending:
+                break
+        self.assertFalse(self.session.pending)
+        for _ in range(50):
+            self.session.tick()
+
+    def test_cameras_follow_independent_mounts(self):
+        front = self.data.cam("front_rgb")
+        wrist = self.data.cam("wrist_rgb")
+        initial_front = front.xpos.copy()
+        initial_wrist = wrist.xpos.copy()
+        self.assertGreater(front.xpos[0] - self.data.body("cube_link").xpos[0], 0.1)
+        self.perform("E", "E")
+        np.testing.assert_allclose(front.xpos, initial_front, atol=0.001)
+        self.assertGreater(wrist.xpos[0] - initial_wrist[0], 0.03)
+        self.perform("forward")
+        np.testing.assert_allclose(front.xpos - initial_front, [0.1, 0, 0], atol=0.002)
+        self.perform("back", fine=True)
+        self.assertAlmostEqual(self.data.qpos[0] - START[0], 0.08, places=3)
+
+    def lift_object(self):
+        self.data.ctrl[:2] = self.data.qpos[:2] = DOCK
+        mujoco.mj_forward(self.model, self.data)
+        self.perform("forward")
+        self.perform(*("Z" * 7))
+        self.perform("E", "E", "E")
+        self.perform("close")
+        # A real object limits both fingers before they can meet.
+        np.testing.assert_allclose(self.data.qpos[9:11], 0.03, atol=0.002)
+        self.assertTrue(self.session.task.held)
+        self.assertFalse(self.session.task.lifted)
+        self.perform(*("Q" * 6))
+        obj = self.data.body("cylinder")
+        self.assertGreater(obj.xpos[2], OBJECT[2] + 0.035)
+        self.assertTrue(self.session.task.lifted)
+        self.assertFalse(self.session.task.collision(self.data))
+
+    def test_contact_lift_release_and_reset(self):
+        self.lift_object()
+        obj = self.data.body("cylinder")
+        self.perform("open")
+        self.assertFalse(self.session.task.success)
+        self.assertEqual(self.session.state()["task_status"], "Failed")
+        self.assertAlmostEqual(obj.xpos[2], OBJECT[2], places=3)
+        self.session.command("forward")
+        self.session.command("reset")
+        self.assertFalse(self.session.pending)
+        np.testing.assert_allclose(obj.xpos, OBJECT)
+        np.testing.assert_allclose(self.data.qpos[:2], START)
+
+    def test_carry_and_release_into_basket(self):
+        self.lift_object()
+        self.session.command("nav", station="place")
+        self.assertEqual(self.session.mode, "astar")
+        self.finish_nav(PLACE_DOCK)
+        self.perform("forward")
+        self.perform(*("E" * 5))
+        self.assertTrue(self.session.task.held)
+        self.assertFalse(self.session.task.success)
+        self.session.command("open")
+        for _ in range(25):
+            self.session.tick()
+        self.assertFalse(self.session.task.success)
+        for _ in range(100):
+            self.session.tick()
+        self.assertTrue(self.session.state()["success"])
+        self.assertTrue(self.session.task.inside)
+        self.session.command("reset")
+        self.assertFalse(self.session.task.lifted or self.session.task.success)
+        self.assertEqual(self.session.task.phase, "pick")
+
+    def test_ungrasped_cylinder_cannot_score(self):
+        self.data.joint("object_pose").qpos[:3] = np.add(BASKET, [0, 0, 0.10])
+        self.perform()
+        self.assertTrue(self.session.task.inside)
+        self.assertFalse(self.session.task.success)
+
+    def test_discrete_grip_and_hold(self):
+        self.perform("narrow", "narrow", "widen")
+        self.assertAlmostEqual(self.session.state()["gap"], 0.10, places=3)
+        self.perform("narrow", fine=True)
+        self.assertAlmostEqual(self.session.state()["gap"], 0.098, places=3)
+        self.session.command("forward")
+        self.session.command("stop")
+        self.assertFalse(self.session.pending)
+        self.session.tick()
+        np.testing.assert_allclose(self.data.ctrl[:2], START, atol=0.001)
+
+    def test_map_rejects_occupied_and_invalid_points(self):
+        self.assertTrue(valid_goal(*DOCK))
+        self.assertTrue(valid_goal(*PLACE_DOCK))
+        for xy in (TABLE[:2], PLACE_TABLE[:2], BOXES[0][:2], [np.nan, 0], [100, 0]):
+            self.assertFalse(valid_goal(*xy))
+        with self.assertRaises(ValueError):
+            self.session.command("nav", point=PLACE_TABLE[:2])
+
+    def finish_nav(self, goal):
+        poses = [self.data.qpos[:3].copy()]
+        for _ in range(2450):
+            self.session.tick()
+            poses.append(self.data.qpos[:3].copy())
+            if self.session.mode == "manual":
+                break
+        self.assertIn("已到达", self.session.message)
+        np.testing.assert_allclose(self.data.qpos[:2], goal, atol=0.015)
+        return np.array(poses)
+
+    def test_astar_detour_and_stop(self):
+        goal = (1.6, 1.7)
+        self.session.command("nav", point=goal, planner="astar")
+        path = np.array(self.session.state()["path"])
+        length = np.linalg.norm(np.diff(path, axis=0), axis=1).sum()
+        self.assertGreater(length, np.linalg.norm(np.subtract(goal, START)) + 0.1)
+        np.testing.assert_allclose(path[-1], goal)
+        self.finish_nav(goal)
+        self.session.command("nav", station="pick", planner="astar")
+        for _ in range(200):
+            self.session.tick()
+            if np.linalg.norm(self.data.qvel[:2]) > 0.2:
+                break
+        self.assertGreater(np.linalg.norm(self.data.qvel[:2]), 0.2)
+        stop_at = self.data.qpos[:2].copy()
+        self.session.command("stop")
+        for _ in range(50):
+            self.session.tick()
+        np.testing.assert_allclose(self.data.qpos[:2], stop_at, atol=0.02)
+        self.assertEqual(self.session.state()["path"], [])
+        self.assertEqual(self.session.mode, "manual")
+
+    def test_astar_continuous_cornering_and_docking(self):
+        self.session.command("scene", scene_id=13)
+        self.session.command("nav", station="pick")
+        poses = self.finish_nav(DOCK)
+        # Measure physical motion, excluding the initial and final turns in place.
+        velocity = np.diff(poses, axis=0) / DT
+        moving = np.flatnonzero(np.linalg.norm(velocity[:, :2], axis=1) > 0.04)
+        self.assertLessEqual(np.diff(moving).max(), 5)
+        self.assertLess(np.abs(np.diff(velocity[:, 2])).max() / DT, 5)
+        gap = min(clearance(x, y, self.session.obstacles) for x, y, _ in poses)
+        self.assertGreaterEqual(gap, CLEARANCE)
+        self.assertLess(np.linalg.norm(poses[-1, :2] - DOCK), 0.008)
+        self.assertLess(abs(poses[-1, 2]), 0.012)
+
+    def test_astar_rejects_curve_cutting_through_obstacle(self):
+        self.session.command("scene", scene_id=5)
+        # This layout has a pillar between the docks. Force a bad shortcut.
+        shortcut = np.array([(*START, 0), (0, 0, 0), (*DOCK, 0)])
+        with patch("grasp.astar.trajectory", return_value=shortcut):
+            self.session.command("nav", station="pick")
+        poses = self.finish_nav(DOCK)
+        self.assertGreater(np.abs(poses[:, 1]).max(), CLEARANCE)
+
+    def test_in_place_turn_across_angle_wrap(self):
+        start = (*START, np.pi - 0.02)
+        for goal in (START, (START[0] + 1e-7, START[1])):
+            poses = trajectory(start, [goal], -np.pi + 0.02, (), DT)
+            self.assertAlmostEqual(poses[-1, 2], np.pi + 0.02)
+            self.assertAlmostEqual(np.abs(np.diff(poses[:, 2])).sum(), 0.04)
+            self.assertLess(np.linalg.norm(poses[:, :2] - START, axis=1).max(), 1e-5)
+
+    def test_scene_switch_resets_and_routes(self):
+        self.assertEqual(len(LAYOUTS), 20)
+        seen = set()
+        for scene_id in range(1, 21):
+            self.session.command("forward")
+            self.session.command("scene", scene_id=scene_id)
+            self.assertFalse(self.session.pending)
+            self.assertEqual(self.session.state()["task_status"], "Pick")
+            seen.add(self.session.boxes)
+            for i, box in enumerate(self.session.boxes):
+                np.testing.assert_allclose(self.data.geom(f"block{i}").xpos[:2], box[:2])
+            self.assertTrue(plan(START, DOCK, self.session.obstacles))
+        self.assertEqual(len(seen), 20)
+        with self.assertRaises(ValueError):
+            self.session.command("scene", scene_id=21)
+        self.assertEqual(self.session.scene_id, 20)
+
+    def test_contact_and_recovery(self):
+        self.session.command("scene", scene_id=5)
+        self.data.qpos[0] = self.data.ctrl[0] = -0.68
+        self.perform("forward")
+        self.assertEqual(self.session.state()["task_status"], "Collision")
+        self.perform("back")
+        self.assertEqual(self.session.state()["task_status"], "Pick")
+        self.assertFalse(self.session.task.collision(self.data))
+
+    def test_nav_only_timeout_does_not_switch_planners(self):
+        self.session.nav = Mock()
+        self.session.nav.step.return_value = "timeout"
+        self.session.command("nav", station="pick", planner="nav")
+        self.session.tick()
+        self.assertEqual(self.session.state()["task_status"], "Failed")
+        self.assertEqual(self.session.planner, "nav")
+        self.assertEqual(self.session.mode, "manual")
+
+    def test_policy_timeout_and_stall(self):
+        for result in ("timeout", None):
+            self.session.reset()
+            self.session.nav = Mock()
+            self.session.nav.step.return_value = result
+            self.session.command("nav", station="pick", planner="auto")
+            self.finish_nav(DOCK)
+            self.assertEqual(self.session.planner, "astar")
+            self.assertTrue(self.session.fallback_reason)
+            self.session.command("reset")
+            self.assertIsNone(self.session.fallback_reason)

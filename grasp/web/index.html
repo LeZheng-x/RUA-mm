@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GeoPT · 抓取入篮</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+<header>
+  <div class="brand"><svg width="34" height="36" viewBox="0 0 36 38" fill="none" stroke="currentColor" stroke-width="3.3" stroke-linejoin="round"><path d="M18 3 33 11.5 18 20 3 11.5Z M3 12v15l15 8.5L33 27v-9l-9 5M18 20v15"/></svg>GeoPT</div>
+  <div class="title"><h1>抓取入篮</h1></div>
+  <label class="sceneLabel">场景 <select id="scene" aria-label="场景" title="切换场景会重置当前回合"></select></label>
+  <div class="taskLabel">当前状态 <strong id="phase" role="status">Pick</strong></div>
+  <div class="live"><i></i><span id="status">连接仿真</span></div>
+  <div class="counter"><span>操作</span> <b id="count">0</b></div>
+  <button data-action="reset" class="reset"><span>↺</span> 重置场景</button>
+</header>
+<main>
+  <div class="workspace">
+    <div id="feeds">
+      <button class="feed" aria-label="放大底盘前视画面">
+        <img id="front_rgb" alt="底盘相机">
+        <span>底盘前视</span><em>01</em>
+      </button>
+      <button class="feed" aria-label="放大腕部画面">
+        <img id="wrist_rgb" alt="腕部相机">
+        <span>腕部视角</span><em>02</em>
+      </button>
+    </div>
+    <section class="navigation">
+      <div class="plan">
+        <div class="heading">
+          <h2>俯视地图</h2>
+          <div class="legend"><span>底盘</span><span>圆柱</span><span>篮子</span><span>停靠点</span></div>
+        </div>
+        <svg id="map" role="img" aria-label="俯视地图，点击空地设置导航目标">
+          <defs>
+            <pattern id="grid" patternUnits="userSpaceOnUse" width="50" height="50">
+              <path d="M50 0H0V50" stroke="#d0dedc" stroke-width="1.7" fill="none"/>
+            </pattern>
+          </defs>
+          <rect id="gridArea" fill="url(#grid)"/>
+          <g id="blocks"></g>
+          <polyline id="path" fill="none" stroke="#08766c" stroke-width="4" stroke-dasharray="9 6"/>
+          <g id="basket"></g>
+          <g id="dock"><g id="dockShape"><circle r="19" stroke="#188780" fill="#e3f5ef" stroke-dasharray="6 4" stroke-width="2.5"/><circle r="4" fill="#188780"/></g></g>
+          <use href="#dockShape" id="placeDock"/>
+          <g id="goal"><circle r="22" stroke="#08766c" stroke-width="3" fill="#119989" fill-opacity=".13"/><path d="M-11 0H11M0 -11V11" stroke="#08766c" stroke-width="3"/></g>
+          <g id="object"><circle r="11" fill="#e66920" stroke="white" stroke-width="3"/></g>
+          <g id="base">
+            <path d="M0 0 103 -60 103 60Z" fill="#18a59a" opacity=".12"/>
+            <rect x="-34" y="-28" width="68" height="56" rx="11" fill="#075e59" stroke="#fff" stroke-width="3"/>
+            <path d="M-10 -14 19 0 -10 14 -5 0Z" fill="white"/>
+          </g>
+          <g id="tip"><circle r="5.5" fill="#0fa894" stroke="#fff" stroke-width="2"/></g>
+        </svg>
+      </div>
+      <div class="route">
+        <div class="heading"><h2>点选导航</h2><select aria-label="导航方式" id="planner"><option value="astar" selected>A*</option><option value="auto" id="model">自动 · Nav → A*</option><option value="nav">Nav</option></select></div>
+        <p id="hint">夹起橙色圆柱，放入蓝色篮子。</p>
+        <div class="metric">目标距离 <b id="distance">—</b></div>
+        <div class="metric">末端高度 <b id="height">—</b></div>
+        <div class="routeActions">
+          <div id="stations">
+            <button id="choose" aria-pressed="true">抓取停靠点</button>
+            <button id="place" aria-pressed="false">放置停靠点</button>
+          </div>
+          <button id="go" class="primary" disabled>开始导航 <span>→</span></button>
+        </div>
+      </div>
+    </section>
+  </div>
+  <section class="panel">
+    <div class="heading">
+      <h2>动作控制</h2>
+      <div class="steps"><button aria-pressed="true" id="normal">标准</button><button aria-pressed="false" id="fine">微调</button></div>
+    </div>
+    <div id="controls"></div>
+    <button data-action="stop" class="stop"><span></span>停止并保持<kbd>空格</kbd></button>
+  </section>
+</main>
+<div id="toast" role="alert" hidden></div>
+</body>
+</html>

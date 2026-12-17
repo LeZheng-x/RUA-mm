@@ -10,14 +10,16 @@ GUIDE = """GeoPT 键盘控制 | 先点击仿真窗口，短按微调，长按连
   姿态    T / Y 滚转 ±        U / I 俯仰 ±        O / P 偏航 ±
   末端平移与旋转均以底盘为参考，X 向前、Y 向左、Z 向上。
   空格 停在当前姿态    Home 恢复初始姿态    F8 显示或隐藏按键提示
-  关闭窗口退出。原模型夹爪固定。"""
+  F / G 张开、合拢夹爪    关闭窗口退出。"""
 
 OVERLAY = (
     mujoco.mjtFont.mjFONT_NORMAL,
     mujoco.mjtGridPos.mjGRID_TOPLEFT,
-    "Drive / Turn\nTool forward / back\nTool left / right\nTool up / down\n"
-    "Roll / Pitch / Yaw\nHold / Reset\nKey guide",
-    "Up Down / Left Right\nE / C\nA / D\nQ / Z\nT Y / U I / O P\nSpace / Home\nF8",
+    (
+        "Drive / Turn\nTool forward / back\nTool left / right\nTool up / down\n"
+        "Roll / Pitch / Yaw\nOpen / Close\nHold / Reset\nKey guide"
+    ),
+    "Up Down / Left Right\nE / C\nA / D\nQ / Z\nT Y / U I / O P\nF / G\nSpace / Home\nF8",
 )
 
 DRIVE = ((glfw.KEY_UP, glfw.KEY_DOWN), (glfw.KEY_LEFT, glfw.KEY_RIGHT))
@@ -32,7 +34,7 @@ MODIFIERS = (
     glfw.KEY_LEFT_SUPER,
     glfw.KEY_RIGHT_SUPER,
 )
-MOTION_KEYS = {key for pair in (*DRIVE, *TOOL) for key in pair}
+MOTION_KEYS = {key for pair in (*DRIVE, *TOOL) for key in pair} | {ord("F"), ord("G")}
 # The passive viewer applies visualization shortcuts before calling key_callback.
 VIS_KEYS = {ord(key): i for i, (_, _, key) in enumerate(mujoco.mjVISSTRING) if key}
 
@@ -94,6 +96,7 @@ class Teleop:
         self.target = mujoco.MjData(model)
         self.qadr = model.jnt_qposadr[model.actuator_trnid[:, 0]]
         self.base = [model.actuator(f"base_{axis}").id for axis in "xyz"]
+        self.fingers = [model.actuator(f"finger_{side}").id for side in ("left", "right")]
         self.arm = [model.actuator(f"joint{i}").id for i in range(1, 7)]
         self.dofs = model.jnt_dofadr[model.actuator_trnid[self.arm, 0]]
         self.tip = model.body("gripper").id
@@ -120,6 +123,8 @@ class Teleop:
             velocity = np.array([0.45 * forward * np.cos(yaw), 0.45 * forward * np.sin(yaw), turn])
             data.ctrl[self.base] += velocity * dt
 
+        grip = int(ord("F") in keys) - int(ord("G") in keys)
+        data.ctrl[self.fingers] += grip * 0.12 * dt
         twist = axes(keys, TOOL)
         if twist.any():
             self._move_tip(data, twist, dt)

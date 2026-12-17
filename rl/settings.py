@@ -134,7 +134,7 @@ class Run:
 
 def arguments(argv=None):
     p = argparse.ArgumentParser(
-        description="GeoPT PPO. Example: python train.py -- configs/tracking.yaml"
+        description="GeoPT PPO. Example: python train.py -- configs/navigation.yaml"
     )
     p.add_argument("config", nargs="?", type=Path, help="YAML run settings")
     for field in fields(Run):

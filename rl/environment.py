@@ -1,15 +1,15 @@
-"""Vectorized whole-body tasks using mjlab Simulation and the MID-360 pattern."""
+"""Vectorized whole-body navigation using mjlab Simulation and the MID-360 pattern."""
 
 from dataclasses import dataclass
 
 import torch
 import warp as wp
 from mjlab.sim import Simulation, SimulationCfg
-from mjlab.utils.lab_api.math import axis_angle_from_quat, quat_box_minus
 
 from model import build_model
-from rl.drive import DifferentialDrive, body_xy, wrap
+from rl.drive import DifferentialDrive
 from rl.lidar import Lidar
+from rl.observation import errors, goal_error, robot_state
 from rl.policy import waypoints
 from rl.reference import references
 from rl.sampling import EpisodeSampler, Sampling
@@ -34,9 +34,9 @@ class Config:
     def __post_init__(self):
         if not 0 < self.eef_rot_tol <= torch.pi:
             raise ValueError("eef_rot_tol must be in (0, pi]")
-        if self.task not in ("tracking", "navigation") or self.scene not in ("mixed", "field", *LAYOUTS):
+        if self.task != "navigation" or self.scene not in ("mixed", "field", *LAYOUTS):
             raise ValueError("invalid task or scene")
-        if self.scene == "field" and (self.task != "navigation" or not self.sampling or self.target):
+        if self.scene == "field" and (not self.sampling or self.target):
             raise ValueError("field requires navigation sampling without a fixed target")
         if (
             self.num_envs < 1
@@ -59,10 +59,10 @@ class WholeBody:
         if self.sampler:
             self.refs = self.sampler.refs.new_empty((n, *self.sampler.refs.shape[1:]))
         else:
-            self.fixed_refs = references(self.model, cfg.task, cfg.target, device)
+            self.fixed_refs = references(self.model, cfg.target, device)
             self.refs = self.fixed_refs.new_empty((n, *self.fixed_refs.shape[1:]))
         self.rng = torch.Generator(device=device).manual_seed(cfg.seed)
-        self.horizon = self.refs.shape[1] - 1 if cfg.task == "tracking" else 1000
+        self.horizon = 1000
         self.sim = Simulation(num_envs=n, cfg=SimulationCfg(), model=self.model, device=device)
         self.d = self.sim.data
         self.lidar = Lidar(self.sim, cfg.stride)
@@ -76,7 +76,6 @@ class WholeBody:
         self.ids = torch.arange(n, device=device)
         self.layout = self.ids % len(self.layout_names)
         self.ticks = torch.zeros_like(self.ids)
-        self.tracked = torch.zeros_like(self.ids)
         self.nacon = wp.to_torch(self.sim.wp_data.nacon)
         self.world = wp.to_torch(self.sim.wp_data.contact.worldid)
         self.contact_ids = torch.arange(len(self.world), device=device)
@@ -86,7 +85,6 @@ class WholeBody:
     def reset(self, ids, initial=False):
         self.sim.reset(ids)
         self.ticks[ids] = 0
-        self.tracked[ids] = 0
         if initial:
             self.rng.manual_seed(self.cfg.seed)
             self.layout[ids] = ids % len(self.layout_names)
@@ -116,55 +114,24 @@ class WholeBody:
         hit.scatter_add_(0, self.world.long().clamp(0, len(hit) - 1), valid.long())
         return hit > 0
 
-    def target(self, ahead=0):
-        return self.refs[self.ids, (self.ticks + ahead).clamp_max(self.refs.shape[1] - 1)]
+    def target(self):
+        return self.refs[:, 0]
 
     def error(self, ref):
-        q = self.d.qpos[:]
-        base = body_xy(ref[:, :2] - q[:, :2], q[:, 2])
-        yaw = wrap(ref[:, 2] - q[:, 2])
-        delta = ref[:, 3:6] - self.d.xpos[:, self.tip]
-        rot = quat_box_minus(ref[:, 6:], self.d.xquat[:, self.tip])
-        return torch.cat(
-            (
-                base,
-                yaw[:, None],
-                body_xy(delta[:, :2], q[:, 2]),
-                delta[:, 2:],
-                body_xy(rot[:, :2], q[:, 2]),
-                rot[:, 2:],
-            ),
-            1,
-        )
+        return goal_error(self.d.qpos[:], self.d.xpos[:, self.tip], self.d.xquat[:, self.tip], ref)
 
     def observe(self):
-        q = self.d.qpos[:]
-        # Goal contains only the next reference or the terminal navigation target.
-        goal = self.error(self.target(self.cfg.execute))
-        state = torch.cat(
-            (
-                q,
-                self.d.qvel[:],
-                self.d.xpos[:, self.tip],
-                axis_angle_from_quat(self.d.xquat[:, self.tip]),
-                self.drive.wheels / 10,
-                (self.ticks / self.horizon)[:, None],
-            ),
-            dim=1,
+        state = robot_state(
+            self.d.qpos[:],
+            self.d.qvel[:],
+            self.d.xpos[:, self.tip],
+            self.d.xquat[:, self.tip],
+            self.drive.wheels,
+            self.ticks / self.horizon,
         )
-        return state, goal, self.image
+        return state, self.error(self.target()), self.image
 
-    @staticmethod
-    def errors(delta):
-        return torch.stack(
-            (
-                delta[:, :2].norm(dim=1),
-                delta[:, 2].abs(),
-                delta[:, 3:6].norm(dim=1),
-                delta[:, 6:].norm(dim=1),
-            ),
-            dim=1,
-        )
+    errors = staticmethod(errors)
 
     def step(self, latent, on_tick=None):
         cfg = self.cfg
@@ -192,17 +159,11 @@ class WholeBody:
             err = self.errors(self.error(self.target()))
             xy, yaw, pos, rot = err.unbind(1)
             reached = (xy < 0.12) & (yaw < 0.18) & (pos < 0.10) & (rot < cfg.eef_rot_tol)
-            self.tracked += (active & reached).long()
             timeout = self.ticks >= self.horizon
             score = xy + 0.25 * yaw + pos + 0.2 * rot
-            if cfg.task == "tracking":
-                win = timeout & reached & (self.tracked >= 0.8 * self.horizon)
-                gain = 0.08 * (-3 * score).exp() - 0.02 * score
-            else:
-                win = reached
-                a, b, c, d = previous.unbind(1)
-                gain = 3 * (a + 0.25 * b + c + 0.2 * d - score) - 0.003
-            win = win & active & ~hit
+            a, b, c, d = previous.unbind(1)
+            gain = 3 * (a + 0.25 * b + c + 0.2 * d - score) - 0.003
+            win = reached & active & ~hit
             # Clearance is a shaping signal from the last measurement, never a scene label.
             near = (0.58 - 5 * self.image.amin(dim=(1, 2))).clamp_min(0)
             components += discount[:, None] * torch.stack(

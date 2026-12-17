@@ -1,5 +1,6 @@
 """Load the original PIDD Z1 Tracer URDF and add a MID-360 site."""
 
+from math import cos, sin
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -14,9 +15,22 @@ SITE = "mid360"
 ENV_GROUP = 0
 
 
-def robot_spec() -> mujoco.MjSpec:
+def robot_spec(*, training=False) -> mujoco.MjSpec:
     """Resolve ROS package paths and convert COLLADA visuals for MuJoCo."""
     robot = ET.parse(URDF).getroot()
+    if not training:
+        # Swap the original fixed tool as a unit. The Nav training URDF stays intact.
+        for component in list(robot):
+            if component.get("name") in {
+                "gripperStator",
+                "gripperMover",
+                "jointGripper",
+                "gripper",
+                "grasp_obj",
+            }:
+                robot.remove(component)
+        tool = ET.parse(URDF.with_name("parallel_gripper.urdf")).getroot()
+        robot.extend(part for part in tool if part.get("name") != "link06")
     BUILD.mkdir(exist_ok=True)
     for mesh in robot.iter("mesh"):
         src = ROOT / "robot" / mesh.attrib["filename"].removeprefix("package://")
@@ -43,13 +57,34 @@ def robot_spec() -> mujoco.MjSpec:
     )
     spec = mujoco.MjSpec.from_string(ET.tostring(robot, encoding="unicode"))
     spec.body("mid360_link").add_site(name=SITE, size=[0.005, 0, 0], rgba=[0, 0, 0, 0])
+    # MuJoCo looks down local -Z with +Y upward. Offset the front lens past the MID-360.
+    for name, parent, pos, pitch, fovy in (
+        ("front_rgb", "cube_link", [0.114, -0.073, 0.035], -0.09, 76),
+        ("wrist_rgb", "link06", [0.031, 0, 0.079], 0.49, 77),
+    ):
+        spec.body(parent).add_camera(
+            name=name,
+            pos=pos,
+            xyaxes=[0, -1, 0, sin(pitch), 0, cos(pitch)],
+            fovy=fovy,
+            resolution=[640, 480],
+        )
     colors = {
+        "palm": [0.18, 0.27, 0.32, 1],
+        "left_pad": [0.09, 0.16, 0.18, 1],
+        "right_pad": [0.09, 0.16, 0.18, 1],
         "base_link_z": [0.17, 0.23, 0.29, 1],
         "cube_link": [0.32, 0.43, 0.5, 1],
         "mid360_link": [0.96, 0.56, 0.1, 1],
     }
     for geom in spec.geoms:
         if geom.contype or geom.conaffinity:
+            if not training:
+                geom.contype, geom.conaffinity = 2, 1
+                if geom.parent.name.endswith("_pad"):
+                    geom.friction = [2, 0.008, 0.002]
+                    geom.condim = 4
+                    geom.solref = [0.006, 1]
             geom.group = 3
             geom.rgba[3] = 0
         else:
@@ -58,8 +93,25 @@ def robot_spec() -> mujoco.MjSpec:
     return spec
 
 
-def build_model(*, training: bool = False, field: bool = False) -> mujoco.MjModel:
-    spec = robot_spec()
+def build_model(
+    *, training: bool = False, field: bool = False, grasp: bool = False
+) -> mujoco.MjModel:
+    if training and grasp:
+        raise ValueError("choose the training or grasp scene")
+    spec = robot_spec(training=training)
+    if not training:
+        spec.visual.map.znear = 0.002
+        spec.body("base_link_z").add_geom(
+            name="chassis",
+            type=mujoco.mjtGeom.mjGEOM_BOX,
+            size=[0.34, 0.28, 0.085],
+            pos=[0, 0, -0.05],
+            group=3,
+            density=0,
+            contype=2,
+            conaffinity=1,
+            rgba=[0] * 4,
+        )
     spec.option.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
     # Hold the supplied posture with position controls for the MuJoCo viewer.
     for body in spec.bodies:
@@ -73,13 +125,16 @@ def build_model(*, training: bool = False, field: bool = False) -> mujoco.MjMode
             ctrllimited=True,
             ctrlrange=joint.range,
         )
-        actuator.set_to_position(kp=400 if joint.name.startswith("base_") else 70, dampratio=1)
+        kp = 400 if joint.name.startswith("base_") else 70
+        if joint.name.startswith("finger_"):
+            kp = 550
+        actuator.set_to_position(kp=kp, dampratio=1)
 
     config = yaml.safe_load((URDF.parents[1] / "z1_tracer.yml").read_text())
     cspace = config["robot_cfg"]["kinematics"]["cspace"]
     defaults = dict(zip(cspace["joint_names"], cspace["default_joint_position"], strict=True))
+    defaults.update(finger_left=0.055, finger_right=0.055)
     home = [defaults[j.name] for j in spec.joints]
-    spec.add_key(name="home", qpos=home, ctrl=home)
 
     world = spec.worldbody
     world.add_light(pos=[0.5, -1.5, 3], dir=[0, 0.4, -1])
@@ -92,6 +147,14 @@ def build_model(*, training: bool = False, field: bool = False) -> mujoco.MjMode
         size=[0, 0, 0.1],
         rgba=[0.32, 0.37, 0.43, 1],
     )
+    if grasp:
+        from grasp.scene import OBJECT, START, add_scene
+
+        add_scene(spec)
+        home[:2] = START
+        spec.add_key(name="home", qpos=[*home, *OBJECT, 1, 0, 0, 0], ctrl=home)
+        return spec.compile()
+    spec.add_key(name="home", qpos=home, ctrl=home)
     if training:
         from rl.scenes import add_training_geometry
 

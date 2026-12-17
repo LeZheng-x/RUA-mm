@@ -132,17 +132,16 @@ def checked_path(model, data, q, walls):
     data.mocap_quat[:, 0] = np.cos(walls[:, 2] / 2)
     data.mocap_quat[:, 3] = np.sin(walls[:, 2] / 2)
     tip = data.body("gripper")
-    rows = np.empty((len(q), 10), np.float32)
-    rows[:, :3] = q[:, :3]
+    goal = np.empty((1, 10), np.float32)
     # Try sparse samples first so obstructed paths fail early.
     for i in CHECK_ORDER:
         data.qpos[:] = q[i]
         mujoco.mj_fwdPosition(model, data)
         if data.ncon or tip.xpos[2] < 0.24:
             return None
-        rows[i, 3:6] = tip.xpos
-        rows[i, 6:] = tip.xquat
-    return rows
+        if i == len(q) - 1:
+            goal[0] = np.r_[q[i, :3], tip.xpos, tip.xquat]
+    return goal
 
 
 CHECK_ORDER = tuple(sorted(range(TICKS + 1), key=lambda i: i % 20))
@@ -189,7 +188,7 @@ class EpisodeSampler:
 
         self.starts = tensor([q[0].copy() for q, _, _ in paths])
         self.walls = tensor([w for _, w, _ in paths])
-        self.refs = tensor([r if cfg.task == "tracking" else r[-1:] for _, _, r in paths])
+        self.refs = tensor([r for _, _, r in paths])
         # Centre trajectories before rotation so all headings fit the planar joint range.
         centres = [(q[0, :2] + q[-1, :2]) / 2 for q, _, _ in paths]
         self.centres = tensor(centres)

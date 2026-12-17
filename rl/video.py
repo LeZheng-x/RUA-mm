@@ -75,7 +75,7 @@ class Rollout:
         d = self.cpu
         d.qpos[:] = env.d.qpos[j].cpu().numpy()
         mujoco.mj_forward(env.model, d)
-        ref = self.reference[min(t, len(self.reference) - 1)]
+        ref = self.reference[0]
         err = env.errors(env.error(env.target()))[j].cpu().numpy()
         if env.cfg.scene != "field":
             self.cam.lookat[:] = [d.qpos[0] + 0.23, d.qpos[1], 0.28]
@@ -167,8 +167,6 @@ class Rollout:
             pen.polygon(polygon.ravel().tolist(), fill="#44657B")
         if len(points):
             pen.point(project(points[:, :2]).ravel().tolist(), fill=LASER)
-        if len(self.reference) > 1:
-            pen.line(project(self.reference[:, :2]).ravel().tolist(), fill=TARGET, width=2)
         self.trajectory.append(tuple(project(q[:2])))
         if len(self.trajectory) > 1:
             pen.line(self.trajectory, fill=ACTUAL, width=3)

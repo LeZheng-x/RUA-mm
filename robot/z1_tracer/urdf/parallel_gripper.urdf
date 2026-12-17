@@ -1,0 +1,57 @@
+<?xml version="1.0"?>
+<!-- Replacement tool for the Z1 flange. Each jaw travels 55 mm from closed. -->
+<robot name="parallel_gripper">
+  <link name="link06"/>
+  <joint name="tool_mount" type="fixed">
+    <parent link="link06"/>
+    <child link="palm"/>
+    <origin xyz="0.053 0 0"/>
+  </joint>
+  <link name="palm">
+    <inertial>
+      <mass value="0.12"/>
+      <inertia ixx="0.00022" iyy="0.00003" izz="0.0002" ixy="0" ixz="0" iyz="0"/>
+    </inertial>
+    <visual><geometry><box size="0.020 0.14 0.044"/></geometry></visual>
+    <collision><geometry><box size="0.020 0.14 0.044"/></geometry></collision>
+  </link>
+  <!-- Preserve the checkpoint's TCP 99 mm ahead of the flange, even while closing. -->
+  <link name="gripper"/>
+  <joint name="grasp_obj" type="fixed">
+    <parent link="palm"/>
+    <child link="gripper"/>
+    <origin xyz="0.046 0 0"/>
+  </joint>
+  <joint name="finger_left" type="prismatic">
+    <parent link="palm"/>
+    <child link="left_pad"/>
+    <origin xyz="0.054 0.006 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="0" upper="0.055" effort="18" velocity="0.15"/>
+    <dynamics damping="2"/>
+  </joint>
+  <link name="left_pad">
+    <inertial>
+      <mass value="0.04"/>
+      <inertia ixx="0.000006" iyy="0.000031" izz="0.000026" ixy="0" ixz="0" iyz="0"/>
+    </inertial>
+    <visual><geometry><box size="0.088 0.012 0.04"/></geometry></visual>
+    <collision><geometry><box size="0.088 0.012 0.04"/></geometry></collision>
+  </link>
+  <joint name="finger_right" type="prismatic">
+    <parent link="palm"/>
+    <child link="right_pad"/>
+    <origin xyz="0.054 -0.006 0"/>
+    <axis xyz="0 -1 0"/>
+    <limit lower="0" upper="0.055" effort="18" velocity="0.15"/>
+    <dynamics damping="2"/>
+  </joint>
+  <link name="right_pad">
+    <inertial>
+      <mass value="0.04"/>
+      <inertia ixx="0.000006" iyy="0.000031" izz="0.000026" ixy="0" ixz="0" iyz="0"/>
+    </inertial>
+    <visual><geometry><box size="0.088 0.012 0.04"/></geometry></visual>
+    <collision><geometry><box size="0.088 0.012 0.04"/></geometry></collision>
+  </link>
+</robot>

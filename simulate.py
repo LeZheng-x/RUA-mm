@@ -1,9 +1,8 @@
 """Run Z1 Tracer in MuJoCo and sample the Livox MID-360 scan pattern."""
 
 import argparse
-import threading
 import time
-from contextlib import contextmanager, nullcontext
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -13,6 +12,7 @@ from mujoco_lidar import LivoxGenerator, MjLidarWrapper
 
 from controls import GUIDE, OVERLAY, Keyboard, Teleop
 from model import ENV_GROUP, SITE, build_model
+from viewer import open_viewer
 
 
 @dataclass
@@ -67,33 +67,6 @@ def draw_points(scene: mujoco.MjvScene, points: np.ndarray) -> None:
         )
 
 
-@contextmanager
-def open_viewer(model: mujoco.MjModel, data: mujoco.MjData, keyboard: Keyboard):
-    from mujoco.viewer import launch_passive
-
-    # In MuJoCo 3.17 close() only requests shutdown. Wait for the render thread
-    # to release its context before Python's exit handlers terminate GLFW.
-    before = set(threading.enumerate())
-    viewer = launch_passive(
-        model, data, key_callback=keyboard.on_key, show_left_ui=False, show_right_ui=True
-    )
-    render_threads = set(threading.enumerate()) - before
-    try:
-        with viewer:
-            with viewer.lock():
-                keyboard.viewer = viewer
-                viewer.cam.lookat[:] = [0.15, 0, 0.25]
-                viewer.cam.distance = 2.9
-                viewer.cam.azimuth = 120
-                viewer.cam.elevation = -24
-            yield viewer
-    finally:
-        keyboard.viewer = None
-        for thread in render_threads:
-            if thread.daemon:
-                thread.join(timeout=5)
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -103,6 +76,7 @@ def main() -> None:
     mode.add_argument(
         "--headless", dest="viewer", action="store_false", help="Run without a window"
     )
+    parser.add_argument("--grasp", action="store_true", help="Use the tabletop grasp scene")
     parser.set_defaults(viewer=True)
     parser.add_argument("--frames", type=int, help="Scan count (unlimited in viewer, one headless)")
     parser.add_argument("--output", type=Path, help="Write the last complete scan to a .npz file")
@@ -120,15 +94,23 @@ def main() -> None:
             parser.error("无法打开图形窗口。无界面运行请添加 --headless。")
     else:
         print("当前为 --headless 模式，键盘控制已关闭。")
-    model = build_model()
+    model = build_model(grasp=args.grasp)
     data = mujoco.MjData(model)
     mujoco.mj_resetDataKeyframe(model, data, model.key("home").id)
     mujoco.mj_forward(model, data)
     sensor = Mid360(model)
+    if args.grasp:
+        from grasp.task import PickPlace
+
+        task = PickPlace(model)
 
     keyboard = Keyboard()
     controller = Teleop(model)
-    context = open_viewer(model, data, keyboard) if args.viewer else nullcontext()
+    context = (
+        open_viewer(model, data, key_callback=keyboard.on_key, show_controls=True)
+        if args.viewer
+        else nullcontext()
+    )
     if not args.viewer:
         args.frames = args.frames or 1
 
@@ -142,6 +124,7 @@ def main() -> None:
     base_xy = data.body("base_link_z").xpos[:2]
     previous_xy = base_xy.copy()
     with context as viewer:
+        keyboard.viewer = viewer
         while not viewer or viewer.is_running():
             start = time.monotonic()
             if viewer:
@@ -154,6 +137,8 @@ def main() -> None:
                     keys, action = keyboard.read()
                     show = keyboard.show_guide
                 controller.update(data, keys, action, dt)
+                if args.grasp and action == glfw.KEY_HOME:
+                    task.reset()
                 if guide_visible != show:
                     if show:
                         viewer.set_texts(OVERLAY)
@@ -178,10 +163,15 @@ def main() -> None:
                 break
             mujoco.mj_step(model, data, nstep=tick_steps)
             mujoco.mj_forward(model, data)
+            if args.grasp and not task.success:
+                task.update(data)
+                if task.success:
+                    print("任务成功，圆柱已放入篮子。", flush=True)
             steps += tick_steps
             if viewer:
                 time.sleep(max(0, dt - (time.monotonic() - start)))
 
+    keyboard.viewer = None
     if args.output and index:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(args.output, **vars(scan))
