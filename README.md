@@ -31,6 +31,52 @@ rl/.venv/bin/python -m grasp
 
 [轨迹优化](grasp/trajectory.py) 默认对 A* 路线生效，包括自动模式下由 A* 接管的路段。底盘平缓起步，入弯前减速，沿曲线连续转向，出弯后加速，停靠时对准所选工作台。控制频率为 50 Hz，目标巡航速度为 0.45 米/秒。平滑后的轨迹会重新检查障碍物间距和地图边界，无法安全过弯时沿原折线逐段停车转向。单次 A* 最长执行 45 秒。
 
+### GPT 视觉控制
+
+[grasp_agent](grasp_agent/__main__.py) 用 Playwright 打开本机控制台，每次只截取 1280 × 800 的网页。模型收到 PNG、当前任务状态、夹持情况、末端高度、夹爪开口、网页提示、最近五条已完成动作及其结果，以及当前可用动作。历史从旧到新排列，启动时为空。模型返回一个离散动作，例如 `{"action":"lower","fine":true}` 表示降低 5 mm。[动作表和提示词](grasp_agent/relay.py) 可以独立调整。
+
+先在一个终端用 `rl/.venv/bin/python -m grasp` 启动新版控制台。另一个终端在项目根目录执行下面的命令，可以先检查截图和请求内容。此步骤不调用模型，也不操作机器人。
+
+```bash
+uv run --no-project --with playwright python -m grasp_agent --snapshot
+```
+
+程序优先使用本机 Google Chrome 或 Chromium。首次录屏前运行 `uv run --no-project --with playwright playwright install ffmpeg`。机器上没有浏览器时可改用 `uv run --no-project --with playwright playwright install chromium ffmpeg`。每次运行的文件保存在 `output/grasp_agent/<时间>/`，预览模式只生成 `preview.png` 和 `request.json`。
+
+将下方示例替换为支持图片输入的 OpenAI 兼容中转地址和模型名。程序会在地址后追加 `/chat/completions`。如需认证，在终端设置 `OPENAI_API_KEY`。中转服务不支持 `response_format` 时可设置 `GEOPT_JSON_MODE=0`，本地仍严格校验返回值。
+
+```bash
+export OPENAI_BASE_URL='http://127.0.0.1:8000/v1'
+export OPENAI_MODEL='替换为你的视觉模型名'
+uv run --no-project --with playwright python -m grasp_agent --show --ask-key
+```
+
+启动后在本机终端粘贴中转站签发的 API Key 并回车，输入时不回显。已在同一终端导出 `OPENAI_API_KEY` 或服务允许匿名访问时可去掉 `--ask-key`。HTTP 401 提示“没有携带密钥”时请检查启动模型请求的终端。若提示“已带 Bearer 密钥”，请确认密钥与 `OPENAI_BASE_URL` 属于同一家中转站。
+
+默认使用 `--planner astar`。`auto` 优先使用 Nav 并允许 A* 接管，`nav` 要求有模型权重。无桌面时去掉 `--show`。默认最多执行 80 步，单步等待仿真完成上限 150 秒，可用 `--max-steps` 和 `--timeout` 调整。
+
+也可在配置好地址和模型的终端执行 `python3 -m grasp_agent.relay --ask-key`，单独启动本地中转接口。密钥由这个进程读取，更新后需重启该进程。另一个终端运行以下命令即可通过 HTTP 使用相同的决策逻辑。
+
+```bash
+uv run --no-project --with playwright python -m grasp_agent --relay http://127.0.0.1:8766/decide
+```
+
+`POST /decide` 接受 JSON，`image` 为 PNG 的纯 Base64 字符串，`state` 为当前状态对象，`history` 为历史动作数组。可直接使用预览生成的 `request.json` 调试。接口返回 `action` 和布尔值 `fine`。导航用 `nav_pick` 或 `nav_place`，选点与出发合为一次动作。无效回复仅重试一次。模型无法发起检查、等待、重置或多步指令。
+
+执行器通过现有 `POST /command` 提交动作，携带截图对应的 `expected_id`。仿真线程核对编号后返回新的 `command_id`。仅在 `/frame` 的编号匹配且 `ready=true` 时开始下一轮。导航、转向、切换规划器和调整初姿共享一次回执。手动动作要等队列清空、底盘和关节连续 5 个控制周期低速后才算完成。抬起后松爪会额外等待落点判定，最长 2 秒。成功、碰撞或失败时结束循环。
+
+按网页空格可停止并保持。手动操作、停止、重置或换场景会使旧决策失效，已发出的模型请求即使随后返回也无法接管。终端 Ctrl+C 仅退出智能体，已提交的动作仍由仿真执行。每轮的动作及前后状态写入 `actions.jsonl`，成功时另存 `success.png`。
+
+### 录屏与用量统计
+
+运行智能体时，控制台会在仿真接受模型指令后用鼠标指针和橙色边框标出对应按钮。导航依次标出停靠点和开始导航。动画只提供视觉反馈，每条决策仍只执行一次。程序会等指针消失再截取下一张模型输入图。
+
+- `console.webm` 记录 1280 × 800 的完整控制台，包括模型思考、点击、双相机、地图和任务结果。后台运行也会录制，退出时完成写入。
+- `summary.json` 和终端显示从决策循环启动到结束的总耗时、完成步数、模型请求数、输入和输出 token、总 token 与费用。重试也计入请求数。`actions.jsonl` 每步的 `usage` 字段记录该步用量。
+- 程序读取模型返回的 `usage`，优先采用 `usage.cost` 或顶层 `cost`。独立中转通过 `X-GeoPT-Usage` 响应头转交各次请求的统计，更新代码后请重启中转进程。缺失数据用 `null` 表示，部分请求有数据时显示覆盖次数。币种不同的费用不合计。
+
+若服务仅返回 token 数，可在启动智能体的终端设置 `GEOPT_INPUT_PER_MILLION` 和 `GEOPT_OUTPUT_PER_MILLION`，分别填写每百万输入和输出 token 的价格。`GEOPT_CURRENCY` 为估算币种，默认 USD。估算按输入和输出总量计价，不区分缓存折扣、分层定价或额外收费，结果会标注为估算。
+
 ### 本机控制接口
 
 - `GET /scene` 返回可选布局列表 `scenes`、当前编号 `scene_id`、障碍物、地图边界、抓取桌 `table`、放置台 `place_table`、高度 `table_height` 和 `place_height`、两处停靠点 `docks.pick` 与 `docks.place`、篮子 `basket`。其中 `floor` 是篮底内表面中心，`inner` 是内长宽，`depth` 是内深，长度均以米计。原字段 `dock` 仍指抓取桌停靠点。

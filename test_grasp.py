@@ -78,7 +78,8 @@ class GraspTest(unittest.TestCase):
     def test_contact_lift_release_and_reset(self):
         self.lift_object()
         obj = self.data.body("cylinder")
-        self.perform("open")
+        self.session.command("open")
+        self.wait_ready()
         self.assertFalse(self.session.task.success)
         self.assertEqual(self.session.state()["task_status"], "Failed")
         self.assertAlmostEqual(obj.xpos[2], OBJECT[2], places=3)
@@ -87,6 +88,48 @@ class GraspTest(unittest.TestCase):
         self.assertFalse(self.session.pending)
         np.testing.assert_allclose(obj.xpos, OBJECT)
         np.testing.assert_allclose(self.data.qpos[:2], START)
+
+    def wait_ready(self, ticks=200):
+        for _ in range(ticks):
+            self.session.tick()
+            if self.session.ready:
+                return
+        self.fail("未收到动作完成信号")
+
+    def test_receipt_and_external_takeover(self):
+        s = self.session
+        self.wait_ready()
+        first = s.command_id
+        moving = s.command("forward", expected_id=first)
+        self.assertNotEqual(first, moving)
+        while s.pending:
+            s.tick()
+        self.assertFalse(s.ready)
+        with self.assertRaises(ValueError):
+            s.command("Z", expected_id=moving)
+        self.wait_ready()
+        self.assertEqual(s.command_id, moving)
+        for action in ("stop", "reset", "forward"):
+            previous = s.command_id
+            s.command(action)
+            self.wait_ready()
+            with self.assertRaisesRegex(ValueError, "接管"):
+                s.command("Z", expected_id=previous)
+
+    def test_nav_fallback_is_one_decision(self):
+        s = self.session
+        s.nav = Mock()
+        s.nav.step.return_value = "timeout"
+        self.wait_ready()
+        receipt = s.command("nav", station="pick", planner="auto", expected_id=s.command_id)
+        self.assertFalse(s.state()["busy"])
+        self.assertFalse(s.ready)
+        self.wait_ready(2450)
+        self.assertEqual(s.command_id, receipt)
+        self.assertEqual(s.mode, "manual")
+        self.assertEqual(s.planner, "astar")
+        self.assertIn("已到达", s.message)
+        np.testing.assert_allclose(self.data.qpos[:2], DOCK, atol=0.015)
 
     def test_carry_and_release_into_basket(self):
         self.lift_object()

@@ -190,7 +190,49 @@ function updateNav(s) {
   if (s.success) hint = "任务成功！圆柱已放稳。重置场景可再试一次。";
   $("hint").textContent = hint;
 }
+// Replay the accepted command on every open console. The pointer never sends input.
+async function showAgentAction(s) {
+  const {action, fine: precise} = s.agent_action;
+  const targets = action === "nav"
+    ? [$(s.station === "place" ? "place" : "choose"), $("go")]
+    : [buttons[action]];
+  if (!targets[0]) return;
+  if (fine !== precise) {
+    targets.unshift($(precise ? "fine" : "normal"));
+    setFine(precise);
+  }
+  const pointer = document.createElement("div");
+  pointer.className = "agent-pointer";
+  pointer.setAttribute("aria-hidden", "true");
+  pointer.innerHTML = '<svg width="26" height="32" viewBox="0 0 26 32"><path d="M2 2 23 17 14 18 19 28 14 30 9 20 3 26Z" fill="#103c3a" stroke="white" stroke-width="2" stroke-linejoin="round"/></svg>';
+  document.body.append(pointer);
+  try {
+    for (const button of targets) {
+      if (current.command_id !== s.command_id) break;
+      const box = button.getBoundingClientRect();
+      pointer.style.left = (box.left + box.width * .68) + "px";
+      pointer.style.top = (box.top + box.height * .55) + "px";
+      const press = pointer.animate([
+        {transform:"translate(13px, 10px)", opacity:0},
+        {transform:"none", opacity:1, offset:.22},
+        {transform:"scale(.78)", offset:.36},
+        {transform:"none", opacity:1, offset:.74},
+        {transform:"none", opacity:0}
+      ], {duration:520, fill:"forwards"});
+      button.animate([
+        {boxShadow:"inset 0 0 0 0 transparent"},
+        {boxShadow:"inset 0 0 0 3px #f6a11c", offset:.25},
+        {boxShadow:"inset 0 0 0 2px #f6a11c", offset:.65},
+        {boxShadow:"inset 0 0 0 0 transparent"}
+      ], 520);
+      await press.finished;
+    }
+  } finally {
+    pointer.remove();
+  }
+}
 function update(s) {
+  const clicked = s.agent_action && current && current.command_id !== s.command_id;
   if (s.phase === "carry" && current?.phase !== "carry") select(scene.docks.place,"place");
   if (s.time < current?.time || (s.count === 0 && current?.count)) select(scene.dock,"pick");
   if (s.success && !current?.success) notice("任务成功 · 圆柱已放入篮子");
@@ -204,6 +246,7 @@ function update(s) {
   place("object",s.object.slice(0,2));
   place("tip",s.tip.slice(0,2));
   updateNav(s);
+  if (clicked) showAgentAction(s);
 }
 async function refresh() {
   try {

@@ -75,6 +75,8 @@ class Handler(BaseHTTPRequestHandler):
             cmd = json.loads(self.rfile.read(length))
             if not isinstance(cmd, dict) or not isinstance(cmd.get("action"), str):
                 raise TypeError
+            if "expected_id" in cmd and not isinstance(cmd["expected_id"], str):
+                raise TypeError
             planner = cmd.get("planner", "astar")
             if not isinstance(planner, str):
                 raise TypeError
@@ -98,12 +100,13 @@ class Handler(BaseHTTPRequestHandler):
                     station,
                     planner,
                     cmd.get("scene_id"),
+                    cmd.get("expected_id"),
                 ),
                 result,
             )
         )
-        error = result.get()
-        self.respond(json.dumps({"error": error}).encode(), status=400 if error else 200)
+        receipt = result.get()
+        self.respond(json.dumps(receipt).encode(), status=400 if receipt["error"] else 200)
 
 
 def run(server, session, *, viewer):
@@ -126,14 +129,14 @@ def run(server, session, *, viewer):
             while not server.commands.empty():
                 args, result = server.commands.get()
                 try:
-                    session.command(*args)
+                    command_id = session.command(*args)
                 except ValueError as exc:
-                    result.put(str(exc))
+                    result.put({"error": str(exc)})
                 else:
                     if args[0] == "scene":
                         server.scene = json.dumps(scene_info(session.scene_id)).encode()
                         server.frame = frame(renderer, session)
-                    result.put(None)
+                    result.put({"error": None, "command_id": command_id})
             session.tick()
             if sync_viewer:
                 sync_viewer()

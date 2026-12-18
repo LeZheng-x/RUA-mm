@@ -2,6 +2,7 @@
 
 from collections import deque
 from math import atan2, ceil, dist, radians
+from uuid import uuid4
 
 import glfw
 import mujoco
@@ -55,6 +56,10 @@ class Session:
         self.astar = None
         self.carrying = False
         self.task.reset()
+        self.command_id = uuid4().hex
+        self.agent_action = None
+        self.quiet_ticks = 0
+        self.release_until = 0
 
     def stop(self, message):
         self.pending.clear()
@@ -63,7 +68,32 @@ class Session:
         self.data.ctrl[:9] = self.data.qpos[:9]
         self.message = message
 
-    def command(self, action, fine=False, point=None, station=None, planner="astar", scene_id=None):
+    @property
+    def ready(self):
+        """A stable decision boundary, including the task's post-release scoring window."""
+        return (
+            self.mode == "manual"
+            and not self.pending
+            and self.quiet_ticks >= 5
+            and (self.data.time >= self.release_until or self.task.success or bool(self.fault))
+        )
+
+    def command(self, action, fine=False, point=None, station=None, planner="astar", scene_id=None,
+                expected_id=None):
+        # Check and accept on the simulation thread. A human command, even stop/reset,
+        # invalidates an outstanding decision. Internal navigation transitions do not.
+        if expected_id is not None:
+            if expected_id != self.command_id:
+                raise ValueError("控制已被接管，丢弃过期决策")
+            if not self.ready or self.task.success or self.fault:
+                raise ValueError("当前状态不允许执行模型动作")
+        self._command(action, fine, point, station, planner, scene_id)
+        self.command_id = uuid4().hex
+        self.agent_action = {"action": action, "fine": fine} if expected_id is not None else None
+        self.quiet_ticks = 0
+        return self.command_id
+
+    def _command(self, action, fine, point, station, planner, scene_id):
         if action == "scene":
             layout_boxes(scene_id)
             self.scene_id = scene_id
@@ -259,13 +289,24 @@ class Session:
             self.in_contact = contact
         mujoco.mj_forward(m, d)
         previously_missed = self.task.missed
+        was_held = self.task.held
         self.task.update(d)
+        if was_held and self.task.lifted and not self.task.held:
+            self.release_until = d.time + 2.0
         if self.task.missed and not previously_missed and not self.fault:
             self._fail("圆柱落在篮外，请重新抓取或重置")
+        # Queue exhaustion only means the last servo target has been sent.
+        if self.mode == "manual" and not self.pending and np.max(np.abs(d.qvel[:11])) < 0.015:
+            self.quiet_ticks += 1
+        else:
+            self.quiet_ticks = 0
 
     def state(self):
         d = self.data
         return {
+            "command_id": self.command_id,
+            "agent_action": self.agent_action,
+            "ready": self.ready,
             "scene_id": self.scene_id,
             "task_status": "Success"
             if self.task.success

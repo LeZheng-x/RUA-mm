@@ -58,6 +58,9 @@ kbd {margin-left:auto; color:#798d8c; font:13px/1.3 monospace; min-width:20px; p
 .stop span {width:11px; height:11px; background:#bc5332; border-radius:2px}
 .stop kbd {position:absolute; right:12px; background:none; color:#b8705b}
 .stop:enabled:hover {color:#a13a21; background:#ffe5db; border-color:#e5b29e}
+.agent-pointer {position:fixed; z-index:20; pointer-events:none; transform-origin:0 0}
+.agent-pointer svg {position:absolute; top:-2px; left:-2px; filter:drop-shadow(0 2px 2px #11342d66)}
+.agent-pointer::before {content:""; position:absolute; inset:-14px; border:3px solid #ffa91b; border-radius:50%; background:#ffb93144}
 .navigation {display:grid; grid-template-columns:minmax(0,1fr) minmax(225px,31%); flex:1; gap:clamp(16px,1.6vw,26px)}
 .plan {display:flex; flex-direction:column; gap:12px}
 .legend {gap:14px; font-size:12px}
