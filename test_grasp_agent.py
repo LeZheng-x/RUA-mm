@@ -59,13 +59,17 @@ class AgentTest(unittest.TestCase):
     def test_loop_repeats_real_motion_and_stops_on_success(self):
         console = Mock()
         console.complete.return_value = frame(0)
-        console.execute.side_effect = [frame(i) for i in range(1, 7)] + [
-            frame(7, "Success")
+        console.execute.side_effect = [
+            (frame(i, "Success" if i == 7 else "Pick"), [f"{i:04}.png"])
+            for i in range(1, 8)
         ]
         console.observe.side_effect = lambda s, h, _: {"state": s, "history": list(h)}
         model = Mock(return_value={"action": "lower", "fine": False})
         with tempfile.TemporaryDirectory() as tmp:
             result = run(console, model, "astar", 10, Path(tmp))
+            records = [json.loads(line) for line in (Path(tmp) / "actions.jsonl").read_text().splitlines()]
+            self.assertEqual(records[-1]["clicks"], ["0007.png"])
+            self.assertEqual(records[-1]["clip"], "actions/0007.mp4")
         self.assertIn("Success", result)
         self.assertEqual(model.call_count, 7)
         self.assertEqual(console.execute.call_count, 7)

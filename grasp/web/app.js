@@ -207,8 +207,11 @@ async function showAgentAction(s) {
   pointer.innerHTML = '<svg width="26" height="32" viewBox="0 0 26 32"><path d="M2 2 23 17 14 18 19 28 14 30 9 20 3 26Z" fill="#103c3a" stroke="white" stroke-width="2" stroke-linejoin="round"/></svg>';
   document.body.append(pointer);
   try {
-    for (const button of targets) {
+    for (const [index, button] of targets.entries()) {
       if (current.command_id !== s.command_id) break;
+      pointer.dataset.command = s.command_id;
+      pointer.dataset.index = index;
+      pointer.dataset.last = String(index === targets.length - 1);
       const box = button.getBoundingClientRect();
       pointer.style.left = (box.left + box.width * .68) + "px";
       pointer.style.top = (box.top + box.height * .55) + "px";
@@ -219,13 +222,30 @@ async function showAgentAction(s) {
         {transform:"none", opacity:1, offset:.74},
         {transform:"none", opacity:0}
       ], {duration:520, fill:"forwards"});
-      button.animate([
+      const highlight = button.animate([
         {boxShadow:"inset 0 0 0 0 transparent"},
         {boxShadow:"inset 0 0 0 3px #f6a11c", offset:.25},
         {boxShadow:"inset 0 0 0 2px #f6a11c", offset:.65},
         {boxShadow:"inset 0 0 0 0 transparent"}
       ], 520);
+      // The recording tab can capture the peak of each press, even on a slow machine.
+      if (window.captureAgentClicks) {
+        await new Promise(resolve => setTimeout(resolve, 185));
+        for (const animation of [press, highlight]) {
+          animation.pause();
+          animation.currentTime = 190;
+        }
+        pointer.dataset.capture = "true";
+        await new Promise(resolve => {
+          const timer = setTimeout(resolve, 1500);
+          pointer.releaseCapture = () => { clearTimeout(timer); resolve(); };
+        });
+        delete pointer.dataset.capture;
+        press.play();
+        highlight.play();
+      }
       await press.finished;
+      press.cancel();
     }
   } finally {
     pointer.remove();

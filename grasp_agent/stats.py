@@ -81,6 +81,7 @@ def summarize(calls):
 class RunStats:
     def __init__(self):
         self.start = monotonic()
+        self.inference = 0.0
         self.calls = []
         self.steps = 0
         self.status = "Stopped"
@@ -90,6 +91,7 @@ class RunStats:
         data = {
             "status": self.status,
             "elapsed_seconds": elapsed,
+            "inference_seconds": round(self.inference, 3),
             "steps": self.steps,
             **summarize(self.calls),
         }
@@ -117,7 +119,7 @@ class RunStats:
             if "estimated" in data["cost_source"]:
                 cost += "（含估算）"
         print(
-            f"总耗时 {elapsed:.2f} 秒 · {self.steps} 步 · {len(self.calls)} 次模型请求\n"
+            f"总耗时 {elapsed:.2f} 秒 · 模型等待 {self.inference:.2f} 秒 · {self.steps} 步 · {len(self.calls)} 次模型请求\n"
             f"Token 输入 {tokens[0]} · 输出 {tokens[1]} · 合计 {tokens[2]} · 费用 {cost}",
             flush=True,
         )

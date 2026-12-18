@@ -35,7 +35,7 @@ class Recording:
                 raise ValueError("已有 MuJoCo 录制任务")
             self.run_id = run_id
             self.error = None
-            self.start_time = time.monotonic()
+            self.start_time = None
             self.last_index = -1
             self.frames = queue.SimpleQueue()
             self.thread = threading.Thread(
@@ -43,15 +43,37 @@ class Recording:
             )
             self.thread.start()
 
+    def begin_action(self):
+        """Start the clock on acceptance, before the simulation takes its first step."""
+        if self.frames is None:
+            return
+        with self.lock:
+            if self.frames is not None and self.start_time is None:
+                self.first_index = self.last_index + 1
+                self.start_time = time.monotonic()
+
+    def pause(self, run_id):
+        with self.lock:
+            if self.frames is None or run_id != self.run_id:
+                raise ValueError("录制编号不匹配")
+            if self.start_time is None:
+                return 0
+            self.start_time = None
+            if self.error:
+                raise RuntimeError(self.error)
+            return self.last_index - self.first_index + 1
+
     def sample(self, data):
         # Only the simulation thread reads live MuJoCo state. Queue small pose snapshots.
-        frames = self.frames
-        if frames is None or self.error:
+        if self.frames is None or self.start_time is None:
             return
-        index = int((time.monotonic() - self.start_time) * FPS)
-        if index > self.last_index:
-            self.last_index = index
-            frames.put((index, data.qpos.copy(), data.mocap_pos.copy()))
+        with self.lock:
+            if self.frames is None or self.start_time is None or self.error:
+                return
+            index = self.first_index + int((time.monotonic() - self.start_time) * FPS)
+            if index > self.last_index:
+                self.last_index = index
+                self.frames.put((index, data.qpos.copy(), data.mocap_pos.copy()))
 
     def stop(self, run_id=None):
         with self.lock:
@@ -59,17 +81,22 @@ class Recording:
                 raise ValueError("录制编号不匹配")
             if self.frames is None:
                 return
+            self.start_time = None
             self.frames.put(None)
             self.frames = None
             self.thread.join()
             self.run_id = None
             if self.error:
                 raise RuntimeError(self.error)
+            return self.last_index + 1
 
     def _encode(self, frames, target):
         try:
             from imageio_ffmpeg import get_ffmpeg_exe
 
+            sample = frames.get()
+            if sample is None:
+                return
             model = copy(self.model)
             model.vis.global_.offwidth, model.vis.global_.offheight = SIZE
             data = mujoco.MjData(model)
@@ -87,7 +114,7 @@ class Recording:
                 subprocess.Popen(command, stdin=subprocess.PIPE) as encoder,
             ):
                 last = -1
-                while (sample := frames.get()) is not None:
+                while sample is not None:
                     index, qpos, obstacles = sample
                     data.qpos[:] = qpos
                     data.mocap_pos[:] = obstacles
@@ -98,6 +125,7 @@ class Recording:
                     for _ in range(index - last):
                         encoder.stdin.write(pixels)
                     last = index
+                    sample = frames.get()
             if encoder.returncode or last < 0:
                 raise RuntimeError("没有生成有效视频帧")
         except (ImportError, OSError, RuntimeError, ValueError, mujoco.FatalError) as exc:

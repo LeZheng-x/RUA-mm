@@ -74,7 +74,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_POST(self):
-        if self.path not in ("/command", "/record/start", "/record/stop") or self.headers.get_content_type() != "application/json":
+        if self.path not in ("/command", "/record/start", "/record/stop", "/record/pause") or self.headers.get_content_type() != "application/json":
             return self.send_error(400)
         try:
             length = int(self.headers["Content-Length"])
@@ -84,11 +84,15 @@ class Handler(BaseHTTPRequestHandler):
             if self.path.startswith("/record/"):
                 if not isinstance(cmd, dict) or not isinstance(cmd.get("run_id"), str):
                     raise ValueError
+                recorder = self.server.recording
                 if self.path == "/record/start":
-                    self.server.recording.start(cmd["run_id"])
+                    recorder.start(cmd["run_id"])
+                    return self.respond(b"{}")
+                if self.path == "/record/stop":
+                    count = recorder.stop(cmd["run_id"])
                 else:
-                    self.server.recording.stop(cmd["run_id"])
-                return self.respond(b"{}")
+                    count = recorder.pause(cmd["run_id"])
+                return self.respond(json.dumps({"frames": count}).encode())
             if not isinstance(cmd, dict) or not isinstance(cmd.get("action"), str):
                 raise TypeError
             if "expected_id" in cmd and not isinstance(cmd["expected_id"], str):
@@ -202,6 +206,8 @@ def simulate(server, session, renderer, sync_viewer, agent=None):
             except ValueError as exc:
                 result.put({"error": str(exc)})
             else:
+                if session.agent_action:
+                    server.recording.begin_action()
                 if args[0] == "scene":
                     server.scene = json.dumps(scene_info(session.scene_id)).encode()
                     server.frame = frame(renderer, session)

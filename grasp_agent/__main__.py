@@ -4,76 +4,15 @@ import argparse
 import base64
 import json
 import shutil
-import subprocess
 import sys
 from collections import deque
 from datetime import datetime
 from pathlib import Path
+from time import monotonic
 
 from . import relay
 from .stats import RunStats, summarize
-
-
-def record_view(port, directory, action):
-    try:
-        relay.post(
-            f"http://127.0.0.1:{port}/record/{action}",
-            {"run_id": directory.name},
-            timeout=60,
-        )
-    except (OSError, RuntimeError, ValueError) as exc:
-        print(f"MuJoCo 录屏 {action} 失败，请确认控制台为新版 · {exc}", file=sys.stderr)
-        return False
-    if action == "stop":
-        print(f"录屏已保存 {directory / 'mujoco.mp4'}", flush=True)
-    return True
-
-
-def save_mp4(source, directory):
-    """Keep the original capture until the MP4 is finalized."""
-    target = directory / "console.mp4"
-    temp = directory / "console.part.mp4"
-    try:
-        encoder = shutil.which("ffmpeg")
-        if not encoder:
-            from imageio_ffmpeg import get_ffmpeg_exe
-
-            encoder = get_ffmpeg_exe()
-        subprocess.run(
-            [
-                encoder,
-                "-nostdin",
-                "-v",
-                "error",
-                "-y",
-                "-i",
-                str(source),
-                "-an",
-                "-c:v",
-                "libx264",
-                "-preset",
-                "veryfast",
-                "-crf",
-                "18",
-                "-pix_fmt",
-                "yuv420p",
-                "-movflags",
-                "+faststart",
-                str(temp),
-            ],
-            check=True,
-        )
-        temp.replace(target)
-    except (ImportError, OSError, RuntimeError, subprocess.CalledProcessError) as exc:
-        print(
-            f"MP4 转码失败，请检查 FFmpeg · {exc} · 原始录屏保存在 {source}",
-            file=sys.stderr,
-        )
-    else:
-        source.unlink()
-        print(f"录屏已保存 {target}", flush=True)
-    finally:
-        temp.unlink(missing_ok=True)
+from .video import ActionVideos
 
 
 def summary(frame):
@@ -160,7 +99,37 @@ class Console:
             "history": list(history),
         }
 
-    def execute(self, cmd):
+    def capture_clicks(self, command_id, step):
+        """Acknowledge each highlighted control only after the PNG has been saved."""
+        paths = []
+        while True:
+            marker = self.page.wait_for_function(
+                """([id, index]) => {
+                    const p = document.querySelector('.agent-pointer[data-capture]');
+                    if (!p || p.dataset.command !== id || Number(p.dataset.index) !== index)
+                        return false;
+                    return {last: p.dataset.last === "true"};
+                }""",
+                arg=[command_id, len(paths)], timeout=4000, polling=25,
+            )
+            last = marker.json_value()["last"]
+            marker.dispose()
+            name = f"{step:04}.png" if last else f"actions/{step:04}-click-{len(paths)+1}.png"
+            try:
+                self.page.screenshot(path=self.videos.directory / name, scale="css")
+                paths.append(name)
+            finally:
+                self.page.evaluate(
+                    """() => document.querySelector('.agent-pointer[data-capture]')?.releaseCapture()"""
+                )
+            if last:
+                return paths
+
+    def execute(self, cmd, step):
+        with self.videos.action(step):
+            return self._execute(cmd, step)
+
+    def _execute(self, cmd, step):
         response = self.page.request.post(
             self.url + "/command", data=cmd, timeout=10000
         )
@@ -169,7 +138,11 @@ class Console:
             raise RuntimeError(
                 result.get("error") or f"指令提交失败 HTTP {response.status}"
             )
-        return self.complete(cmd["expected_id"], result["command_id"])
+        clicks = self.capture_clicks(result["command_id"], step)
+        frame = self.complete(cmd["expected_id"], result["command_id"])
+        if frame["task_status"] in ("Success", "Failed", "Collision"):
+            self.page.wait_for_timeout(750)
+        return frame, clicks
 
 
 def run(console, decide, planner, limit, directory, stats=None):
@@ -186,18 +159,23 @@ def run_steps(console, decide, planner, limit, directory, stats):
     for step in range(1, limit + 1):
         if frame["task_status"] in ("Success", "Failed", "Collision"):
             break
-        observation = console.observe(frame, history, directory / f"{step:04}.png")
+        observation = console.observe(frame, history, directory / "observations" / f"{step:04}.png")
         before = len(stats.calls)
-        decision = relay.validate(
-            decide(observation), relay.available(observation["state"])
-        )
+        started = monotonic()
+        try:
+            decision = relay.validate(
+                decide(observation), relay.available(observation["state"])
+            )
+        finally:
+            inference = monotonic() - started
+            stats.inference += inference
         cmd = relay.command(decision, planner, frame["command_id"])
         print(
             f"#{step} {relay.ACTIONS[decision['action']][1]} "
             f"{'微调' if decision['fine'] else ''} …",
             flush=True,
         )
-        frame = console.execute(cmd)
+        frame, clicks = console.execute(cmd, step)
         stats.steps = step
         state = summary(frame)
         outcome = {
@@ -207,6 +185,9 @@ def run_steps(console, decide, planner, limit, directory, stats):
         history.append({**decision, "result": outcome})
         record = {
             "step": step,
+            "inference_seconds": round(inference, 3),
+            "clicks": clicks,
+            "clip": f"actions/{step:04}.mp4",
             "command_id": frame["command_id"],
             "before": observation["state"],
             **decision,
@@ -270,21 +251,15 @@ def main():
                 or shutil.which("chromium"),
                 headless=not args.show,
             )
-            context = video = None
-            recording = False
+            context = videos = None
             try:
                 width, height = relay.SIZE
                 size = {"width": width, "height": height}
                 context = browser.new_context(
                     viewport=size,
                     device_scale_factor=1,
-                    record_video_dir=None if args.snapshot else directory,
-                    record_video_size=None if args.snapshot else size,
                 )
                 page = context.new_page()
-                video = page.video
-                if not args.snapshot:
-                    recording = record_view(args.port, directory, "start")
                 console = Console(page, args.port, args.planner, args.timeout)
                 if args.snapshot:
                     sample = console.observe(
@@ -295,6 +270,9 @@ def main():
                     )
                     return
 
+                videos = ActionVideos(page, args.port, directory)
+                console.videos = videos
+                page.evaluate("window.captureAgentClicks = true")
                 stats = RunStats()
 
                 def decide(observation):
@@ -311,15 +289,12 @@ def main():
                 print(
                     run(console, decide, args.planner, args.max_steps, directory, stats)
                 )
-                page.wait_for_timeout(1000)
             finally:
                 try:
                     if context:
                         context.close()
-                    if recording:
-                        record_view(args.port, directory, "stop")
-                    if video:
-                        save_mp4(video.path(), directory)
+                    if videos:
+                        videos.close()
                 finally:
                     browser.close()
     except KeyboardInterrupt:
