@@ -7,7 +7,7 @@ from copy import copy
 import glfw
 import mujoco
 
-from viewer import open_viewer
+from viewer import default_camera, open_viewer
 
 
 @contextmanager
@@ -35,11 +35,6 @@ def observe(session, enabled):
             recenter = follow
 
     with open_viewer(model, data, key_callback=on_key) as window:
-        with window.lock():
-            window.cam.azimuth = 55
-            window.cam.elevation = -30
-            window.cam.distance = 2.35
-
         def sync():
             nonlocal recenter
             if not window.is_running():
@@ -48,8 +43,7 @@ def observe(session, enabled):
                 mujoco.mj_copyData(data, model, session.data)
                 xy = data.qpos[:2]
                 if recenter:
-                    window.cam.type = mujoco.mjtCamera.mjCAMERA_FREE
-                    window.cam.lookat[:] = [*xy, 0.4]
+                    default_camera(window.cam, xy)
                     recenter = False
                 elif follow and window.cam.type == mujoco.mjtCamera.mjCAMERA_FREE:
                     window.cam.lookat[:2] += xy - previous

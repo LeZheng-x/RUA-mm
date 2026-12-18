@@ -34,6 +34,28 @@ def frame(n, status="Pick"):
 
 
 class AgentTest(unittest.TestCase):
+    @patch.dict(os.environ, clear=True)
+    def test_provider_switch_keeps_keys_separate(self):
+        config = Mock(
+            ACTIVE_PROFILE="gpt", OPENAI_BASE_URL="https://relay.example/v1",
+            OPENAI_MODEL="visual", OPENAI_API_KEY="relay-test",
+            DEEPSEEK_BASE_URL="https://api.deepseek.com", DEEPSEEK_API_KEY="",
+            DEEPSEEK_MODEL="deepseek-flash", DEEPSEEK_RELAY_MODEL="custom-flash",
+        )
+        with patch.object(relay, "config", config):
+            self.assertEqual(relay.settings()[1:], ("visual", "relay-test"))
+            config.ACTIVE_PROFILE = "deepseek"
+            with self.assertRaisesRegex(RuntimeError, "DEEPSEEK_API_KEY"):
+                relay.settings()
+            os.environ.update(OPENAI_API_KEY="relay-env", DEEPSEEK_API_KEY="official-test")
+            self.assertEqual(relay.settings(), (
+                "https://api.deepseek.com/chat/completions", "deepseek-flash", "official-test"
+            ))
+            os.environ["GEOPT_PROFILE"] = "deepseek_relay"
+            self.assertEqual(relay.settings(), (
+                "https://relay.example/v1/chat/completions", "custom-flash", "relay-env"
+            ))
+
     def test_loop_repeats_real_motion_and_stops_on_success(self):
         console = Mock()
         console.complete.return_value = frame(0)

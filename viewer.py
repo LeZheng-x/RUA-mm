@@ -6,6 +6,15 @@ from contextlib import contextmanager
 import mujoco
 
 
+def default_camera(camera, xy):
+    """Oblique tabletop view, centred between the chassis and the gripper."""
+    camera.type = mujoco.mjtCamera.mjCAMERA_FREE
+    camera.lookat[:] = [xy[0] + 0.38, xy[1] - 0.04, 0.40]
+    camera.distance = 2.60
+    camera.azimuth = 116
+    camera.elevation = -43
+
+
 @contextmanager
 def open_viewer(model, data, *, key_callback=None, show_controls=False):
     from mujoco.viewer import launch_passive
@@ -19,11 +28,7 @@ def open_viewer(model, data, *, key_callback=None, show_controls=False):
     try:
         with viewer:
             with viewer.lock():
-                viewer.cam.type = mujoco.mjtCamera.mjCAMERA_FREE
-                viewer.cam.lookat[:] = [data.qpos[0] + 0.15, data.qpos[1], 0.4]
-                viewer.cam.distance = 2.9
-                viewer.cam.azimuth = 120
-                viewer.cam.elevation = -24
+                default_camera(viewer.cam, data.qpos[:2])
             yield viewer
     finally:
         for thread in render_threads:

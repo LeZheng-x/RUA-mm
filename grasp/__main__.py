@@ -6,9 +6,13 @@ import io
 import json
 import os
 import queue
+import shutil
+import signal
+import subprocess
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -20,10 +24,14 @@ from PIL import Image
 
 from grasp.control import DT, Session
 from grasp.observer import observe
+from grasp.recording import Recording
 from grasp.scene import scene_info
 from model import ROOT, build_model
 
 WEB = Path(__file__).with_name("web")
+DESKTOP = sys.platform in ("win32", "darwin") or bool(
+    os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+)
 FILES = {
     "/": ("index.html", "text/html"),
     "/style.css": ("style.css", "text/css"),
@@ -66,13 +74,21 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_POST(self):
-        if self.path != "/command" or self.headers.get_content_type() != "application/json":
+        if self.path not in ("/command", "/record/start", "/record/stop") or self.headers.get_content_type() != "application/json":
             return self.send_error(400)
         try:
             length = int(self.headers["Content-Length"])
             if not 0 < length <= 512:
                 raise ValueError
             cmd = json.loads(self.rfile.read(length))
+            if self.path.startswith("/record/"):
+                if not isinstance(cmd, dict) or not isinstance(cmd.get("run_id"), str):
+                    raise ValueError
+                if self.path == "/record/start":
+                    self.server.recording.start(cmd["run_id"])
+                else:
+                    self.server.recording.stop(cmd["run_id"])
+                return self.respond(b"{}")
             if not isinstance(cmd, dict) or not isinstance(cmd.get("action"), str):
                 raise TypeError
             if "expected_id" in cmd and not isinstance(cmd["expected_id"], str):
@@ -88,6 +104,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(point, list) or len(point) != 2:
                     raise ValueError
                 point = list(map(float, point))
+        except RuntimeError as exc:
+            return self.respond(json.dumps({"error": str(exc)}).encode(), status=500)
         except (TypeError, KeyError, ValueError, OverflowError):
             return self.send_error(400)
         result = queue.Queue(1)
@@ -109,13 +127,46 @@ class Handler(BaseHTTPRequestHandler):
         self.respond(json.dumps(receipt).encode(), status=400 if receipt["error"] else 200)
 
 
-def run(server, session, *, viewer):
+@contextmanager
+def auto_agent(port):
+    """Run the browser in its own uv environment and allow it to finalize the recording."""
+    command = [
+        "uv", "run", "--no-project", "--with", "playwright",
+    ]
+    if not shutil.which("ffmpeg"):
+        command.extend(["--with", "imageio-ffmpeg"])
+    command.extend(["python", "-m", "grasp_agent", "--port", str(port)])
+    if DESKTOP:
+        command.append("--show")
+    print("自动启动视觉智能体 · A* 导航", flush=True)
+    try:
+        process = subprocess.Popen(command, cwd=ROOT, start_new_session=os.name == "posix")
+    except FileNotFoundError:
+        sys.exit("找不到 uv，请安装 uv 并确认可以从终端运行")
+    try:
+        yield process
+    finally:
+        if process.poll() is None:
+            if os.name == "posix":
+                process.send_signal(signal.SIGINT)
+            try:
+                process.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                if os.name == "posix":
+                    os.killpg(process.pid, signal.SIGKILL)
+                else:
+                    process.kill()
+                process.wait()
+
+
+def run(server, session, *, viewer, agent_auto=False):
     # Create the offscreen EGL context before GLFW initializes the desktop display.
     with (
         mujoco.Renderer(session.model, height=480, width=640) as renderer,
         observe(session, viewer) as sync_viewer,
     ):
         server.commands = queue.Queue()
+        server.recording = Recording(session.model)
         server.frame = frame(renderer, session)
         server.scene = json.dumps(scene_info(session.scene_id)).encode()
         server.last_view = 0
@@ -123,39 +174,61 @@ def run(server, session, *, viewer):
         print(f"GeoPT  http://127.0.0.1:{server.server_port}", flush=True)
         if sync_viewer:
             print("第三视角 · 左键旋转，右键平移，滚轮缩放，F8 切换跟随底盘", flush=True)
-        tick = 0
-        deadline = time.monotonic()
-        while True:
-            while not server.commands.empty():
-                args, result = server.commands.get()
-                try:
-                    command_id = session.command(*args)
-                except ValueError as exc:
-                    result.put({"error": str(exc)})
-                else:
-                    if args[0] == "scene":
-                        server.scene = json.dumps(scene_info(session.scene_id)).encode()
-                        server.frame = frame(renderer, session)
-                    result.put({"error": None, "command_id": command_id})
-            session.tick()
-            if sync_viewer:
-                sync_viewer()
-            tick += 1
-            if tick % 4 == 0 and time.monotonic() - server.last_view < 1:
-                server.frame = frame(renderer, session)
-            deadline = max(deadline + DT, time.monotonic() - DT)
-            time.sleep(max(0, deadline - time.monotonic()))
+        try:
+            if agent_auto:
+                with auto_agent(server.server_port) as agent:
+                    simulate(server, session, renderer, sync_viewer, agent)
+            else:
+                simulate(server, session, renderer, sync_viewer)
+        finally:
+            server.shutdown()
+            server.recording.stop()
+
+
+def simulate(server, session, renderer, sync_viewer, agent=None):
+    tick = 0
+    deadline = time.monotonic()
+    while True:
+        if agent is not None and agent.poll() is not None:
+            if agent.returncode:
+                print("智能体已退出，控制台可继续手动操作。按 Ctrl+C 关闭仿真。", flush=True)
+            else:
+                print("智能体已完成，按 Ctrl+C 关闭仿真。", flush=True)
+            agent = None
+        while not server.commands.empty():
+            args, result = server.commands.get()
+            try:
+                command_id = session.command(*args)
+            except ValueError as exc:
+                result.put({"error": str(exc)})
+            else:
+                if args[0] == "scene":
+                    server.scene = json.dumps(scene_info(session.scene_id)).encode()
+                    server.frame = frame(renderer, session)
+                result.put({"error": None, "command_id": command_id})
+        session.tick()
+        server.recording.sample(session.data)
+        if sync_viewer:
+            sync_viewer()
+        tick += 1
+        if tick % 4 == 0 and time.monotonic() - server.last_view < 1:
+            server.frame = frame(renderer, session)
+        deadline = max(deadline + DT, time.monotonic() - DT)
+        time.sleep(max(0, deadline - time.monotonic()))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument(
+        "--agent_auto", "--agent-auto", action="store_true",
+        help="启动控制台后自动运行视觉智能体，桌面环境同时打开浏览器",
+    )
     parser.add_argument("--checkpoint", type=Path, help="Nav latest.pt")
     parser.add_argument(
         "--viewer",
         action=argparse.BooleanOptionalAction,
-        default=sys.platform == "win32"
-        or bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")),
+        default=DESKTOP,
         help="Open a separate third-person MuJoCo window (default on desktop)",
     )
     args = parser.parse_args()
@@ -176,9 +249,9 @@ def main():
         print("未找到 Nav 权重，使用 A* 导航")
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
         try:
-            run(server, Session(model, nav), viewer=args.viewer)
+            run(server, Session(model, nav), viewer=args.viewer, agent_auto=args.agent_auto)
         except KeyboardInterrupt:
-            server.shutdown()
+            pass
 
 
 if __name__ == "__main__":

@@ -9,3 +9,4 @@ MUJOCO_LOG.TXT
 
 /rl/.venv/
 /runs/
+/grasp_agent/local_config.py

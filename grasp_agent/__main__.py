@@ -4,6 +4,7 @@ import argparse
 import base64
 import json
 import shutil
+import subprocess
 import sys
 from collections import deque
 from datetime import datetime
@@ -11,6 +12,68 @@ from pathlib import Path
 
 from . import relay
 from .stats import RunStats, summarize
+
+
+def record_view(port, directory, action):
+    try:
+        relay.post(
+            f"http://127.0.0.1:{port}/record/{action}",
+            {"run_id": directory.name},
+            timeout=60,
+        )
+    except (OSError, RuntimeError, ValueError) as exc:
+        print(f"MuJoCo 录屏 {action} 失败，请确认控制台为新版 · {exc}", file=sys.stderr)
+        return False
+    if action == "stop":
+        print(f"录屏已保存 {directory / 'mujoco.mp4'}", flush=True)
+    return True
+
+
+def save_mp4(source, directory):
+    """Keep the original capture until the MP4 is finalized."""
+    target = directory / "console.mp4"
+    temp = directory / "console.part.mp4"
+    try:
+        encoder = shutil.which("ffmpeg")
+        if not encoder:
+            from imageio_ffmpeg import get_ffmpeg_exe
+
+            encoder = get_ffmpeg_exe()
+        subprocess.run(
+            [
+                encoder,
+                "-nostdin",
+                "-v",
+                "error",
+                "-y",
+                "-i",
+                str(source),
+                "-an",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "18",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
+                str(temp),
+            ],
+            check=True,
+        )
+        temp.replace(target)
+    except (ImportError, OSError, RuntimeError, subprocess.CalledProcessError) as exc:
+        print(
+            f"MP4 转码失败，请检查 FFmpeg · {exc} · 原始录屏保存在 {source}",
+            file=sys.stderr,
+        )
+    else:
+        source.unlink()
+        print(f"录屏已保存 {target}", flush=True)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def summary(frame):
@@ -195,7 +258,7 @@ def main():
         if args.ask_key:
             relay.prompt_key()
         if not args.snapshot and not args.relay:
-            relay.settings()
+            print(f"决策模型 · {relay.settings()[1]}", flush=True)
         directory = Path("output/grasp_agent") / datetime.now().strftime(
             "%Y%m%d-%H%M%S-%f"
         )
@@ -208,6 +271,7 @@ def main():
                 headless=not args.show,
             )
             context = video = None
+            recording = False
             try:
                 width, height = relay.SIZE
                 size = {"width": width, "height": height}
@@ -219,6 +283,8 @@ def main():
                 )
                 page = context.new_page()
                 video = page.video
+                if not args.snapshot:
+                    recording = record_view(args.port, directory, "start")
                 console = Console(page, args.port, args.planner, args.timeout)
                 if args.snapshot:
                     sample = console.observe(
@@ -250,8 +316,10 @@ def main():
                 try:
                     if context:
                         context.close()
+                    if recording:
+                        record_view(args.port, directory, "stop")
                     if video:
-                        video.path().replace(directory / "console.webm")
+                        save_mp4(video.path(), directory)
                 finally:
                     browser.close()
     except KeyboardInterrupt:

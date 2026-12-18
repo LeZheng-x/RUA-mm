@@ -8,6 +8,14 @@
 rl/.venv/bin/python -m grasp
 ```
 
+已配置好视觉模型时，直接用下面一条命令启动仿真、控制台和智能体。
+
+```bash
+rl/.venv/bin/python -m grasp --agent_auto
+```
+
+控制台就绪后，智能体自动连接同一端口，使用 A* 导航并开始录屏。桌面环境会打开浏览器，无桌面时自动后台运行。可追加 `--port 8766` 更换端口，或追加 `--no-viewer` 关闭独立的 MuJoCo 窗口。网页按空格可接管。智能体结束后仿真继续运行，终端按 Ctrl+C 关闭。
+
 在 Linux 桌面上启动时，会同时打开独立的 MuJoCo 第三视角窗口。窗口实时显示网页控制的同一场仿真。左键拖动旋转，右键拖动平移，滚轮缩放。默认跟随底盘平移，按 F8 可固定观察位置，再按 F8 回到底盘并恢复跟随。关闭窗口后网页仍可继续操作。
 
 传入 `--no-viewer` 可只启动网页。没有图形桌面时默认只启动网页。需要显式打开第三视角时使用 `--viewer`。请勿同时运行 `simulate.py --grasp` 来观察网页操作，该命令启动的是另一场仿真。
@@ -35,7 +43,7 @@ rl/.venv/bin/python -m grasp
 
 [grasp_agent](grasp_agent/__main__.py) 用 Playwright 打开本机控制台，每次只截取 1280 × 800 的网页。模型收到 PNG、当前任务状态、夹持情况、末端高度、夹爪开口、网页提示、最近五条已完成动作及其结果，以及当前可用动作。历史从旧到新排列，启动时为空。模型返回一个离散动作，例如 `{"action":"lower","fine":true}` 表示降低 5 mm。[动作表和提示词](grasp_agent/relay.py) 可以独立调整。
 
-先在一个终端用 `rl/.venv/bin/python -m grasp` 启动新版控制台。另一个终端在项目根目录执行下面的命令，可以先检查截图和请求内容。此步骤不调用模型，也不操作机器人。
+日常使用 `rl/.venv/bin/python -m grasp --agent_auto` 即可。若需先检查截图和请求内容，可用 `rl/.venv/bin/python -m grasp` 仅启动控制台，再在另一个终端运行下面的命令。此步骤不调用模型，也不操作机器人。
 
 ```bash
 uv run --no-project --with playwright python -m grasp_agent --snapshot
@@ -43,7 +51,17 @@ uv run --no-project --with playwright python -m grasp_agent --snapshot
 
 程序优先使用本机 Google Chrome 或 Chromium。首次录屏前运行 `uv run --no-project --with playwright playwright install ffmpeg`。机器上没有浏览器时可改用 `uv run --no-project --with playwright playwright install chromium ffmpeg`。每次运行的文件保存在 `output/grasp_agent/<时间>/`，预览模式只生成 `preview.png` 和 `request.json`。
 
-将下方示例替换为支持图片输入的 OpenAI 兼容中转地址和模型名。程序会在地址后追加 `/chat/completions`。如需认证，在终端设置 `OPENAI_API_KEY`。中转服务不支持 `response_format` 时可设置 `GEOPT_JSON_MODE=0`，本地仍严格校验返回值。
+智能体和独立中转从本机的 `grasp_agent/local_config.py` 读取配置。该文件由 Git 忽略。修改 `ACTIVE_PROFILE` 后重启智能体，使用独立中转时重启中转进程。终端会显示实际请求的模型名。
+
+| ACTIVE_PROFILE | 调用方式 | 配置项 |
+| --- | --- | --- |
+| `"gpt"`（默认） | 当前 OpenAI 兼容服务 | `OPENAI_BASE_URL`、`OPENAI_MODEL`、`OPENAI_API_KEY` |
+| `"deepseek"` | DeepSeek 官方直连 | 填写 `DEEPSEEK_API_KEY`，默认地址为 `https://api.deepseek.com`，默认 `DEEPSEEK_MODEL = "deepseek-flash"` |
+| `"deepseek_relay"` | 通过当前中转站调用 Flash | 沿用 `OPENAI_BASE_URL` 和 `OPENAI_API_KEY`，将 `DEEPSEEK_RELAY_MODEL` 设为中转站提供的视觉模型 ID |
+
+临时切换可运行 `GEOPT_PROFILE=deepseek rl/.venv/bin/python -m grasp --agent_auto`。同名环境变量优先，切换到其他地址时需提供对应密钥。[DeepSeek Flash 支持 PNG 截图](https://api-docs.deepseek.com/zh-cn/guides/vision/)，经第三方调用时还需确认中转站开放了该模型和图片输入。
+
+也可以按下方示例设置支持图片输入的 OpenAI 兼容中转地址和模型名。程序会在地址后追加 `/chat/completions`。如需认证，在终端设置 `OPENAI_API_KEY`。中转服务不支持 `response_format` 时可设置 `GEOPT_JSON_MODE=0`，本地仍严格校验返回值。
 
 ```bash
 export OPENAI_BASE_URL='http://127.0.0.1:8000/v1'
@@ -71,7 +89,8 @@ uv run --no-project --with playwright python -m grasp_agent --relay http://127.0
 
 运行智能体时，控制台会在仿真接受模型指令后用鼠标指针和橙色边框标出对应按钮。导航依次标出停靠点和开始导航。动画只提供视觉反馈，每条决策仍只执行一次。程序会等指针消失再截取下一张模型输入图。
 
-- `console.webm` 记录 1280 × 800 的完整控制台，包括模型思考、点击、双相机、地图和任务结果。后台运行也会录制，退出时完成写入。
+- `console.mp4` 记录 1280 × 800 的完整控制台，包括模型思考、点击、双相机、地图和任务结果。后台运行也会录制。退出时用 FFmpeg 转为 H.264 编码的 MP4，一键启动会在系统缺少 FFmpeg 时通过 uv 加载 imageio-ffmpeg。转码失败时保留原始录屏。
+- `mujoco.mp4` 以 1280 × 720、25 帧/秒录制同一场仿真的第三视角。镜头随底盘平移，使用和 MuJoCo 窗口启动时相同的斜俯视角。手动调整或关闭窗口不影响录屏，使用 `--no-viewer` 也会生成视频。
 - `summary.json` 和终端显示从决策循环启动到结束的总耗时、完成步数、模型请求数、输入和输出 token、总 token 与费用。重试也计入请求数。`actions.jsonl` 每步的 `usage` 字段记录该步用量。
 - 程序读取模型返回的 `usage`，优先采用 `usage.cost` 或顶层 `cost`。独立中转通过 `X-GeoPT-Usage` 响应头转交各次请求的统计，更新代码后请重启中转进程。缺失数据用 `null` 表示，部分请求有数据时显示覆盖次数。币种不同的费用不合计。
 

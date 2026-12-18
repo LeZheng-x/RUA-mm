@@ -7,10 +7,19 @@ import os
 import struct
 from getpass import getpass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import import_module
+from types import SimpleNamespace
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from .stats import usage
+
+try:
+    config = import_module(".local_config", __package__)
+except ModuleNotFoundError as exc:
+    if exc.name != f"{__package__}.local_config":
+        raise
+    config = SimpleNamespace()
 
 SIZE = (1280, 800)
 _prompted_key = None
@@ -99,9 +108,9 @@ class ModelAuthError(RuntimeError):
     def __init__(self, sent):
         self.sent = sent
         detail = (
-            "请求已带 Bearer 密钥，请核对 OPENAI_BASE_URL 和该中转站签发的密钥"
+            "请求已带 Bearer 密钥，请核对当前服务地址和该服务签发的密钥"
             if sent
-            else "模型请求没有携带密钥，请在调用模型的进程中设置 OPENAI_API_KEY 或使用 --ask-key"
+            else "模型请求没有携带密钥，请检查当前配置的 API Key 或使用 --ask-key"
         )
         super().__init__(f"模型认证失败 HTTP 401 · {detail}")
 
@@ -155,16 +164,29 @@ def prompt_key():
 
 
 def settings():
-    url = os.getenv("OPENAI_BASE_URL", "").strip()
-    model = os.getenv("OPENAI_MODEL", "").strip()
+    profile = os.getenv("GEOPT_PROFILE", getattr(config, "ACTIVE_PROFILE", "gpt"))
+    if profile not in ("gpt", "deepseek", "deepseek_relay"):
+        raise ValueError("ACTIVE_PROFILE 请选择 gpt、deepseek 或 deepseek_relay")
+    official = profile == "deepseek"
+    provider = "DEEPSEEK" if official else "OPENAI"
+    base = getattr(config, provider + "_BASE_URL", "https://api.deepseek.com" if official else "")
+    url = os.getenv(provider + "_BASE_URL", base).strip().rstrip("/")
+    name = {"gpt": "OPENAI_MODEL", "deepseek": "DEEPSEEK_MODEL",
+            "deepseek_relay": "DEEPSEEK_RELAY_MODEL"}[profile]
+    model = os.getenv(name, getattr(config, name, "" if profile == "gpt" else "deepseek-flash")).strip()
     if not url or not model:
-        raise RuntimeError("请设置 OPENAI_BASE_URL（含 /v1）和 OPENAI_MODEL")
-    key = _prompted_key or os.getenv("OPENAI_API_KEY", "").strip()
+        raise RuntimeError(f"请设置 {provider}_BASE_URL 和 {name}")
+    # An override for another provider must not inherit the local provider's key.
+    key_name = provider + "_API_KEY"
+    local_key = getattr(config, key_name, "") if url == base.rstrip("/") else ""
+    key = _prompted_key or os.getenv(key_name, local_key).strip()
+    if official and not key:
+        raise RuntimeError("请在 grasp_agent/local_config.py 填写 DEEPSEEK_API_KEY")
     if key.lower().startswith("bearer "):
         key = key[7:].strip()
     if key and (not key.isascii() or not key.isprintable() or " " in key):
-        raise ValueError("OPENAI_API_KEY 格式无效，请只填写中转站的密钥")
-    return url.rstrip("/") + "/chat/completions", model, key or None
+        raise ValueError(f"{key_name} 格式无效，请只填写服务商的密钥")
+    return url + "/chat/completions", model, key or None
 
 
 def decide(observation, calls=None):
@@ -269,7 +291,7 @@ if __name__ == "__main__":
     try:
         if args.ask_key:
             prompt_key()
-        settings()
+        print(f"决策模型 · {settings()[1]}", flush=True)
     except (RuntimeError, ValueError, EOFError) as exc:
         parser.error(str(exc))
     with ThreadingHTTPServer(("127.0.0.1", 8766), Relay) as server:
