@@ -3,15 +3,19 @@
 import argparse
 import base64
 import json
+import re
 import shutil
 import sys
 from collections import deque
 from datetime import datetime
+from functools import cached_property
 from pathlib import Path
 from time import monotonic
 
+import config
+
 from . import relay
-from .stats import RunStats, summarize
+from .stats import RunStats
 from .video import ActionVideos
 
 
@@ -43,6 +47,9 @@ class Console:
         self.page = page
         self.timeout = timeout * 1000
         self.url = f"http://127.0.0.1:{port}"
+        self.agent_model = None
+        self.timestamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        self.videos = None
         page.goto(self.url, wait_until="domcontentloaded")
         page.wait_for_function("Boolean(current)", timeout=10000)
         if not page.evaluate("Boolean(current.command_id)"):
@@ -54,6 +61,29 @@ class Console:
         if planner == "nav" and not page.evaluate("current.nav != null"):
             raise RuntimeError("没有 Nav 权重，请使用 auto 或 astar")
         page.evaluate("planner => $('planner').value = planner", planner)
+
+    def set_model(self, name):
+        # Paint before the first screencast frame, before /command reaches the simulator.
+        if isinstance(name, str) and name and name != self.agent_model:
+            self.agent_model = name
+            self.page.evaluate("name => showAgentModel(name)", name)
+
+    def log_prompt(self, step, prompt):
+        record = {"step": step, "image": f"observations/{step:04}.png", **prompt}
+        with (self.directory / "prompts.jsonl").open("a", encoding="utf-8") as log:
+            log.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+    @cached_property
+    def directory(self):
+        # A separate relay identifies its model in the first decision response.
+        model = re.sub(r"[^\w.-]+", "_", self.agent_model or "").strip("._")[:80] or "unknown"
+        parent = Path("output/grasp_agent") / model
+        if parent.is_symlink():
+            raise ValueError("模型输出目录不能是符号链接")
+        directory = parent / self.timestamp
+        directory.mkdir(parents=True)
+        print(f"本次记录 {directory}", flush=True)
+        return directory
 
     def complete(self, previous=None, expected=None):
         # Ignore frames already in flight when the server acknowledged this command.
@@ -82,8 +112,8 @@ class Console:
         handle.dispose()
         return frame
 
-    def observe(self, frame, history, path):
-        image = self.page.screenshot(path=path, type="png", scale="css")
+    def observe(self, frame, history):
+        image = self.page.screenshot(type="png", scale="css")
         # No comparison of pixels or camera motion. Only use a current stable observation.
         valid = self.page.evaluate(
             """frame => current.command_id === frame.command_id && current.ready &&
@@ -99,37 +129,15 @@ class Console:
             "history": list(history),
         }
 
-    def capture_clicks(self, command_id, step):
-        """Acknowledge each highlighted control only after the PNG has been saved."""
-        paths = []
-        while True:
-            marker = self.page.wait_for_function(
-                """([id, index]) => {
-                    const p = document.querySelector('.agent-pointer[data-capture]');
-                    if (!p || p.dataset.command !== id || Number(p.dataset.index) !== index)
-                        return false;
-                    return {last: p.dataset.last === "true"};
-                }""",
-                arg=[command_id, len(paths)], timeout=4000, polling=25,
-            )
-            last = marker.json_value()["last"]
-            marker.dispose()
-            name = f"{step:04}.png" if last else f"actions/{step:04}-click-{len(paths)+1}.png"
-            try:
-                self.page.screenshot(path=self.videos.directory / name, scale="css")
-                paths.append(name)
-            finally:
-                self.page.evaluate(
-                    """() => document.querySelector('.agent-pointer[data-capture]')?.releaseCapture()"""
-                )
-            if last:
-                return paths
-
     def execute(self, cmd, step):
+        if self.videos is None:
+            self.videos = ActionVideos(self.page, self.url, self.directory)
         with self.videos.action(step):
-            return self._execute(cmd, step)
+            return self._execute(cmd)
 
-    def _execute(self, cmd, step):
+    def _execute(self, cmd):
+        if self.agent_model:
+            cmd = {**cmd, "agent_model": self.agent_model}
         response = self.page.request.post(
             self.url + "/command", data=cmd, timeout=10000
         )
@@ -138,28 +146,28 @@ class Console:
             raise RuntimeError(
                 result.get("error") or f"指令提交失败 HTTP {response.status}"
             )
-        clicks = self.capture_clicks(result["command_id"], step)
         frame = self.complete(cmd["expected_id"], result["command_id"])
         if frame["task_status"] in ("Success", "Failed", "Collision"):
             self.page.wait_for_timeout(750)
-        return frame, clicks
+        return frame
 
 
-def run(console, decide, planner, limit, directory, stats=None):
+def run(console, decide, planner, limit, stats=None):
     stats = stats or RunStats()
     try:
-        return run_steps(console, decide, planner, limit, directory, stats)
+        return run_steps(console, decide, planner, limit, stats)
     finally:
-        stats.save(directory)
+        stats.save(console.directory, console.agent_model)
 
 
-def run_steps(console, decide, planner, limit, directory, stats):
+def run_steps(console, decide, planner, limit, stats):
     history = deque(maxlen=5)
     frame = console.complete()
+    stats.scene_id = frame["scene_id"]
     for step in range(1, limit + 1):
         if frame["task_status"] in ("Success", "Failed", "Collision"):
             break
-        observation = console.observe(frame, history, directory / "observations" / f"{step:04}.png")
+        observation = console.observe(frame, history)
         before = len(stats.calls)
         started = monotonic()
         try:
@@ -169,13 +177,16 @@ def run_steps(console, decide, planner, limit, directory, stats):
         finally:
             inference = monotonic() - started
             stats.inference += inference
+            images = console.directory / "observations"
+            images.mkdir(exist_ok=True)
+            (images / f"{step:04}.png").write_bytes(base64.b64decode(observation["image"]))
         cmd = relay.command(decision, planner, frame["command_id"])
         print(
             f"#{step} {relay.ACTIONS[decision['action']][1]} "
             f"{'微调' if decision['fine'] else ''} …",
             flush=True,
         )
-        frame, clicks = console.execute(cmd, step)
+        frame = console.execute(cmd, step)
         stats.steps = step
         state = summary(frame)
         outcome = {
@@ -183,18 +194,20 @@ def run_steps(console, decide, planner, limit, directory, stats):
             for k in ("task_status", "phase", "held", "height_cm", "gap_cm", "message")
         }
         history.append({**decision, "result": outcome})
+        calls = stats.calls[before:]
         record = {
             "step": step,
-            "inference_seconds": round(inference, 3),
-            "clicks": clicks,
-            "clip": f"actions/{step:04}.mp4",
-            "command_id": frame["command_id"],
-            "before": observation["state"],
             **decision,
-            "after": state,
-            "usage": summarize(stats.calls[before:]),
+            "status": state["task_status"],
+            "phase": state["phase"],
+            "held": state["held"],
+            "inference_seconds": round(inference, 3),
         }
-        with (directory / "actions.jsonl").open("a", encoding="utf-8") as log:
+        if calls and all("total_tokens" in call for call in calls):
+            record["total_tokens"] = sum(call["total_tokens"] for call in calls)
+        if state["task_status"] in ("Failed", "Collision"):
+            record["message"] = state["message"]
+        with (console.directory / "actions.jsonl").open("a", encoding="utf-8") as log:
             log.write(json.dumps(record, ensure_ascii=False) + "\n")
         print(
             f"  {state['task_status']} · {state['message']} · 末端 {state['height_cm']} cm",
@@ -205,7 +218,7 @@ def run_steps(console, decide, planner, limit, directory, stats):
         status if status in ("Success", "Failed", "Collision") else "StepLimit"
     )
     if status == "Success":
-        console.page.screenshot(path=directory / "success.png")
+        console.page.screenshot(path=console.directory / "success.png")
         return "Success · 圆柱已放稳"
     if status in ("Failed", "Collision"):
         raise RuntimeError(f"{status} · {frame['message']}")
@@ -221,7 +234,10 @@ def main():
         "--relay", help="本地决策接口，例如 http://127.0.0.1:8766/decide"
     )
     parser.add_argument("--planner", choices=["auto", "astar", "nav"], default="astar")
-    parser.add_argument("--max-steps", type=int, default=80)
+    parser.add_argument(
+        "--max-steps", type=int, default=config.AGENT_MAX_STEPS,
+        help="每个任务最多执行的智能体动作数，默认 %(default)s 步",
+    )
     parser.add_argument("--timeout", type=int, default=150, help="单步等待完成超时秒数")
     parser.add_argument("--show", action="store_true", help="显示浏览器窗口")
     parser.add_argument("--ask-key", action="store_true", help="启动时隐藏输入模型密钥")
@@ -240,18 +256,13 @@ def main():
             relay.prompt_key()
         if not args.snapshot and not args.relay:
             print(f"决策模型 · {relay.settings()[1]}", flush=True)
-        directory = Path("output/grasp_agent") / datetime.now().strftime(
-            "%Y%m%d-%H%M%S-%f"
-        )
-        directory.mkdir(parents=True)
-        print(f"本次记录 {directory}", flush=True)
         with sync_playwright() as p:
             browser = p.chromium.launch(
                 executable_path=shutil.which("google-chrome")
                 or shutil.which("chromium"),
                 headless=not args.show,
             )
-            context = videos = None
+            context = console = None
             try:
                 width, height = relay.SIZE
                 size = {"width": width, "height": height}
@@ -261,19 +272,20 @@ def main():
                 )
                 page = context.new_page()
                 console = Console(page, args.port, args.planner, args.timeout)
+                if not args.relay or args.snapshot:
+                    console.set_model(relay.model_config()[-1])
                 if args.snapshot:
-                    sample = console.observe(
-                        console.complete(), [], directory / "preview.png"
-                    )
-                    (directory / "request.json").write_text(
+                    sample = console.observe(console.complete(), [])
+                    (console.directory / "preview.png").write_bytes(base64.b64decode(sample["image"]))
+                    (console.directory / "request.json").write_text(
                         json.dumps(sample, ensure_ascii=False)
                     )
                     return
 
-                videos = ActionVideos(page, args.port, directory)
-                console.videos = videos
-                page.evaluate("window.captureAgentClicks = true")
                 stats = RunStats()
+
+                def log_prompt(prompt):
+                    console.log_prompt(stats.steps + 1, prompt)
 
                 def decide(observation):
                     if args.relay:
@@ -283,18 +295,18 @@ def main():
                             timeout=190,
                             via_relay=True,
                             calls=stats.calls,
+                            on_model=console.set_model,
+                            on_prompt=log_prompt,
                         )
-                    return relay.decide(observation, stats.calls)
+                    return relay.decide(observation, stats.calls, on_prompt=log_prompt)
 
-                print(
-                    run(console, decide, args.planner, args.max_steps, directory, stats)
-                )
+                print(run(console, decide, args.planner, args.max_steps, stats))
             finally:
                 try:
                     if context:
                         context.close()
-                    if videos:
-                        videos.close()
+                    if console and console.videos:
+                        console.videos.close()
                 finally:
                     browser.close()
     except KeyboardInterrupt:

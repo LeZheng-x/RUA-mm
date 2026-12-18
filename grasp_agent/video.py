@@ -3,7 +3,9 @@
 import shutil
 import subprocess
 import sys
+import tempfile
 from contextlib import contextmanager
+from pathlib import Path
 
 from . import relay
 
@@ -19,19 +21,19 @@ def ffmpeg():
 
 
 class ActionVideos:
-    def __init__(self, page, port, directory):
+    def __init__(self, page, url, directory):
         self.page = page
         self.directory = directory
-        self.clips = directory / "actions"
-        self.clips.mkdir()
+        self.clips = Path(tempfile.mkdtemp(prefix="geopt-video-"))
         self.segments = []
-        self.url = f"http://127.0.0.1:{port}/record/"
+        self.url = url + "/record/"
+        self.run_id = f"{directory.parent.name}/{directory.name}"
         self.recording = self.notify("start") is not None
 
     def notify(self, action):
         try:
             return relay.post(
-                self.url + action, {"run_id": self.directory.name}, timeout=60
+                self.url + action, {"run_id": self.run_id}, timeout=60
             )
         except (OSError, RuntimeError, ValueError) as exc:
             print(
@@ -64,10 +66,9 @@ class ActionVideos:
             result = self.notify("stop")
             if result and result.get("frames"):
                 print(f"录屏已保存 {self.directory / 'mujoco.mp4'}", flush=True)
-        if not self.segments:
-            return
         try:
-            self.export()
+            if self.segments:
+                self.export()
         except (
             ImportError,
             OSError,
@@ -77,6 +78,8 @@ class ActionVideos:
             print(
                 f"MP4 转码失败 · {exc} · 已保留分段录屏 {self.clips}", file=sys.stderr
             )
+        else:
+            shutil.rmtree(self.clips, ignore_errors=True)
 
     def export(self):
         command = [ffmpeg(), "-nostdin", "-v", "error", "-y"]
@@ -112,11 +115,11 @@ class ActionVideos:
                 ],
                 check=True,
             )
-            entries.append(f"file 'actions/{output.name}'\n")
+            entries.append(f"file '{output.name}'\n")
             path.unlink()
 
         target = self.directory / "console.mp4"
-        manifest = self.directory / "clips.ffconcat"
+        manifest = self.clips / "clips.ffconcat"
         manifest.write_text("".join(entries), encoding="utf-8")
         subprocess.run(
             [
@@ -135,5 +138,4 @@ class ActionVideos:
             ],
             check=True,
         )
-        manifest.unlink()
         print(f"录屏已保存 {target}", flush=True)

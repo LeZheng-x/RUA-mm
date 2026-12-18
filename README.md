@@ -2,6 +2,16 @@
 
 ## 抓取入篮
 
+在仓库根目录的 [config.py](config.py) 选择模型配置和启动场景。例如用 MiniCPM 测试场景 18。
+
+```python
+ACTIVE_PROFILE = "minicpm"  # 可选 minicpm、gpt、deepseek、deepseek_relay
+SCENE_ID = 18               # 1 至 20，编号和名称见 config.py
+SHOW_BROWSER = False        # 改为 True 可在桌面显示智能体浏览器
+```
+
+修改后重新启动。网页、MuJoCo 第三视角和智能体从同一场景开始，`simulate.py --grasp` 也读取该编号。网页切换场景只影响当前运行。
+
 在仓库根目录启动本地控制台。新环境先执行 `uv sync --project rl --locked`，已安装训练环境可直接启动。
 
 ```bash
@@ -14,7 +24,7 @@ rl/.venv/bin/python -m grasp
 rl/.venv/bin/python -m grasp --agent_auto
 ```
 
-控制台就绪后，智能体自动连接同一端口，使用 A* 导航并开始录屏。桌面环境会打开浏览器，无桌面时自动后台运行。可追加 `--port 8766` 更换端口，或追加 `--no-viewer` 关闭独立的 MuJoCo 窗口。网页按空格可接管。智能体结束后仿真继续运行，终端按 Ctrl+C 关闭。
+控制台就绪后，智能体自动连接同一端口，使用 A* 导航并在后台截图和录屏。默认不弹出浏览器窗口。可随时在浏览器中打开 [本机控制台](http://127.0.0.1:8765) 查看进度或按空格接管。需要启动时显示智能体浏览器，可在 `config.py` 中设置 `SHOW_BROWSER = True`。可追加 `--port 8766` 更换端口，或追加 `--no-viewer` 关闭独立的 MuJoCo 窗口。智能体结束后仿真继续运行，终端按 Ctrl+C 关闭。
 
 在 Linux 桌面上启动时，会同时打开独立的 MuJoCo 第三视角窗口。窗口实时显示网页控制的同一场仿真。左键拖动旋转，右键拖动平移，滚轮缩放。默认跟随底盘平移，按 F8 可固定观察位置，再按 F8 回到底盘并恢复跟随。关闭窗口后网页仍可继续操作。
 
@@ -49,13 +59,14 @@ rl/.venv/bin/python -m grasp --agent_auto
 uv run --no-project --with playwright python -m grasp_agent --snapshot
 ```
 
-程序优先使用本机 Google Chrome 或 Chromium。首次录屏前运行 `uv run --no-project --with playwright playwright install ffmpeg`。机器上没有浏览器时可改用 `uv run --no-project --with playwright playwright install chromium ffmpeg`。每次运行的文件保存在 `output/grasp_agent/<时间>/`，预览模式只生成 `preview.png` 和 `request.json`。
+程序优先使用本机 Google Chrome 或 Chromium。首次录屏前运行 `uv run --no-project --with playwright playwright install ffmpeg`。机器上没有浏览器时可改用 `uv run --no-project --with playwright playwright install chromium ffmpeg`。每次运行的文件保存在 `output/grasp_agent/<模型名>/<时间戳>/`，例如 `output/grasp_agent/MiniCPM-V-4.7-1B/20261218-160548-714653/`。模型名里的斜杠等特殊字符会替换成下划线。独立中转未返回模型名时使用 `unknown`。预览模式只生成 `preview.png` 和 `request.json`。
 
-智能体和独立中转从本机的 `grasp_agent/local_config.py` 读取配置。该文件由 Git 忽略。修改 `ACTIVE_PROFILE` 后重启智能体，使用独立中转时重启中转进程。终端会显示实际请求的模型名。
+智能体和独立中转按根目录 `config.py` 的 `ACTIVE_PROFILE` 选择服务，从本机的 `grasp_agent/local_config.py` 读取地址、模型名和密钥。该本地文件由 Git 忽略。修改后重启智能体，使用独立中转时重启中转进程。终端会显示实际请求的模型名。
 
 | ACTIVE_PROFILE | 调用方式 | 配置项 |
 | --- | --- | --- |
-| `"gpt"`（默认） | 当前 OpenAI 兼容服务 | `OPENAI_BASE_URL`、`OPENAI_MODEL`、`OPENAI_API_KEY` |
+| `"minicpm"` | ModelBest 直连 | 填写 `MODELBEST_API_KEY`，默认 `MODELBEST_BASE_URL = "https://api.modelbest.cn/v1"`、`MODELBEST_MODEL = "MiniCPM-V-4.7-1B"` |
+| `"gpt"` | 当前 OpenAI 兼容服务 | `OPENAI_BASE_URL`、`OPENAI_MODEL`、`OPENAI_API_KEY` |
 | `"deepseek"` | DeepSeek 官方直连 | 填写 `DEEPSEEK_API_KEY`，默认地址为 `https://api.deepseek.com`，默认 `DEEPSEEK_MODEL = "deepseek-flash"` |
 | `"deepseek_relay"` | 通过当前中转站调用 Flash | 沿用 `OPENAI_BASE_URL` 和 `OPENAI_API_KEY`，将 `DEEPSEEK_RELAY_MODEL` 设为中转站提供的视觉模型 ID |
 
@@ -66,12 +77,14 @@ uv run --no-project --with playwright python -m grasp_agent --snapshot
 ```bash
 export OPENAI_BASE_URL='http://127.0.0.1:8000/v1'
 export OPENAI_MODEL='替换为你的视觉模型名'
-uv run --no-project --with playwright python -m grasp_agent --show --ask-key
+GEOPT_PROFILE=gpt uv run --no-project --with playwright python -m grasp_agent --show --ask-key
 ```
 
 启动后在本机终端粘贴中转站签发的 API Key 并回车，输入时不回显。已在同一终端导出 `OPENAI_API_KEY` 或服务允许匿名访问时可去掉 `--ask-key`。HTTP 401 提示“没有携带密钥”时请检查启动模型请求的终端。若提示“已带 Bearer 密钥”，请确认密钥与 `OPENAI_BASE_URL` 属于同一家中转站。
 
-默认使用 `--planner astar`。`auto` 优先使用 Nav 并允许 A* 接管，`nav` 要求有模型权重。无桌面时去掉 `--show`。默认最多执行 80 步，单步等待仿真完成上限 150 秒，可用 `--max-steps` 和 `--timeout` 调整。
+默认使用 `--planner astar`。`auto` 优先使用 Nav 并允许 A* 接管，`nav` 要求有模型权重。无桌面时去掉 `--show`。单步等待仿真完成上限为 150 秒，可用 `--timeout` 调整。
+
+每个任务默认最多执行 50 步。自动启动和独立智能体都读取根目录 `config.py` 的 `AGENT_MAX_STEPS`，单独运行 `grasp_agent` 时可用 `--max-steps` 临时覆盖。一次导航计一步，模型重试不计步。最后一步完成后若仍未成功、失败或碰撞，智能体停止决策，并在 `summary.json` 中记录 `StepLimit`。
 
 也可在配置好地址和模型的终端执行 `python3 -m grasp_agent.relay --ask-key`，单独启动本地中转接口。密钥由这个进程读取，更新后需重启该进程。另一个终端运行以下命令即可通过 HTTP 使用相同的决策逻辑。
 
@@ -83,17 +96,19 @@ uv run --no-project --with playwright python -m grasp_agent --relay http://127.0
 
 执行器通过现有 `POST /command` 提交动作，携带截图对应的 `expected_id`。仿真线程核对编号后返回新的 `command_id`。仅在 `/frame` 的编号匹配且 `ready=true` 时开始下一轮。导航、转向、切换规划器和调整初姿共享一次回执。手动动作要等队列清空、底盘和关节连续 5 个控制周期低速后才算完成。抬起后松爪会额外等待落点判定，最长 2 秒。成功、碰撞或失败时结束循环。
 
-按网页空格可停止并保持。手动操作、停止、重置或换场景会使旧决策失效，已发出的模型请求即使随后返回也无法接管。终端 Ctrl+C 仅退出智能体，已提交的动作仍由仿真执行。每轮的动作及前后状态写入 `actions.jsonl`，成功时另存 `success.png`。
+按网页空格可停止并保持。手动操作、停止、重置或换场景会使旧决策失效，已发出的模型请求即使随后返回也无法接管。终端 Ctrl+C 仅退出智能体，已提交的动作仍由仿真执行。成功时另存 `success.png`。
 
 ### 录屏与用量统计
 
 运行智能体时，控制台会在仿真接受模型指令后用鼠标指针和橙色边框标出对应按钮。每步从提交动作开始录制，保留完整点击、导航、停稳和落篮判定过程，等待模型回复和重试时暂停两路录制。每条决策只执行一次。
 
-- `console.mp4` 按顺序拼接 1280 × 800 的控制台动作片段，`actions/0001.mp4` 等文件可单独播放。退出时用 FFmpeg 转为 H.264 编码的 MP4，转码失败时保留未转换的分段录屏。
-- `0001.png` 等编号图保存主按钮按下时的画面。导航选点、切换标准或微调档等额外点击保存在 `actions/0001-click-1.png` 等文件中。原始模型输入图在 `observations/`，不含鼠标。每步的 `clicks` 和 `clip` 字段列出对应文件。
+- `console.mp4` 以 1280 × 800 保存控制台回放，包含模型名称和点击动画。转码成功后自动清理临时片段，失败时终端会显示片段所在的临时目录。
+- `observations/0001.png` 等文件保存每次决策前的原始模型输入图。
+- `prompts.jsonl` 每次模型请求一行。按 `step` 对照动作和截图，按 `attempt` 区分首次请求和重试。`messages` 按发送顺序保存系统提示词、当前状态、最近五个动作、可选动作和附加提示。图片位置用 `{"type":"image"}` 标记，`image` 指向本次运行目录下的原图。使用 `--relay` 时需重启已更新的中转进程以回传提示词。
 - `mujoco.mp4` 以 1280 × 720、25 帧/秒录制同一场仿真的第三视角。镜头随底盘平移，使用和 MuJoCo 窗口启动时相同的斜俯视角。手动调整或关闭窗口不影响录屏，使用 `--no-viewer` 也会生成视频。
-- `summary.json` 和终端显示从决策循环启动到结束的总耗时、模型等待时间、完成步数、模型请求数、输入和输出 token、总 token 与费用。总耗时包含模型等待与重试。`actions.jsonl` 的 `inference_seconds` 和 `usage` 分别记录每步等待时间与用量。
-- 程序读取模型返回的 `usage`，优先采用 `usage.cost` 或顶层 `cost`。独立中转通过 `X-GeoPT-Usage` 响应头转交各次请求的统计，更新代码后请重启中转进程。缺失数据用 `null` 表示，部分请求有数据时显示覆盖次数。币种不同的费用不合计。
+- `actions.jsonl` 每步一行，记录步号、动作、微调档、任务状态、阶段、夹持情况和推理耗时。该步所有请求都返回用量时记录 `total_tokens`，含重试。失败或碰撞时附上原因。
+- `summary.json` 汇总模型、场景、结果、步数、请求数、总耗时、推理耗时、Token 和费用。总耗时包含模型等待与重试。缺失的用量和费用字段会省略，只有部分请求提供数据时才标注覆盖次数。
+- 程序读取模型返回的 `usage`，优先采用 `usage.cost` 或顶层 `cost`。独立中转通过 `X-GeoPT-Usage` 响应头转交各次请求的统计，更新代码后请重启中转进程。币种不同的费用不合计。
 
 若服务仅返回 token 数，可在启动智能体的终端设置 `GEOPT_INPUT_PER_MILLION` 和 `GEOPT_OUTPUT_PER_MILLION`，分别填写每百万输入和输出 token 的价格。`GEOPT_CURRENCY` 为估算币种，默认 USD。估算按输入和输出总量计价，不区分缓存折扣、分层定价或额外收费，结果会标注为估算。
 

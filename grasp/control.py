@@ -27,14 +27,14 @@ GRIP = {"open": 0.055, "close": 0, "widen": 0.005, "narrow": -0.005}
 
 
 class Session:
-    def __init__(self, model, nav=None):
+    def __init__(self, model, nav=None, *, scene_id=1):
         self.model = model
         self.data = mujoco.MjData(model)
         self.teleop = Teleop(model)
         self.task = PickPlace(model)
         self.nav = nav
         self.pending = deque()
-        self.scene_id = 1
+        self.scene_id = scene_id
         self.reset()
 
     def reset(self):
@@ -79,7 +79,7 @@ class Session:
         )
 
     def command(self, action, fine=False, point=None, station=None, planner="astar", scene_id=None,
-                expected_id=None):
+                expected_id=None, agent_model=None):
         # Check and accept on the simulation thread. A human command, even stop/reset,
         # invalidates an outstanding decision. Internal navigation transitions do not.
         if expected_id is not None:
@@ -90,6 +90,8 @@ class Session:
         self._command(action, fine, point, station, planner, scene_id)
         self.command_id = uuid4().hex
         self.agent_action = {"action": action, "fine": fine} if expected_id is not None else None
+        if self.agent_action and agent_model:
+            self.agent_action["model"] = agent_model
         self.quiet_ticks = 0
         return self.command_id
 

@@ -97,6 +97,11 @@ def main() -> None:
     model = build_model(grasp=args.grasp)
     data = mujoco.MjData(model)
     mujoco.mj_resetDataKeyframe(model, data, model.key("home").id)
+    if args.grasp:
+        from config import SCENE_ID
+        from grasp.scene import set_layout
+
+        set_layout(data, SCENE_ID)
     mujoco.mj_forward(model, data)
     sensor = Mid360(model)
     if args.grasp:
@@ -138,6 +143,8 @@ def main() -> None:
                     show = keyboard.show_guide
                 controller.update(data, keys, action, dt)
                 if args.grasp and action == glfw.KEY_HOME:
+                    set_layout(data, SCENE_ID)
+                    mujoco.mj_forward(model, data)
                     task.reset()
                 if guide_visible != show:
                     if show:

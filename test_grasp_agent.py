@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 from grasp_agent import relay
 from grasp_agent.__main__ import run
-from grasp_agent.stats import summarize
+from grasp_agent.stats import RunStats, summarize
 
 
 def frame(n, status="Pick"):
@@ -36,15 +36,17 @@ def frame(n, status="Pick"):
 class AgentTest(unittest.TestCase):
     @patch.dict(os.environ, clear=True)
     def test_provider_switch_keeps_keys_separate(self):
-        config = Mock(
-            ACTIVE_PROFILE="gpt", OPENAI_BASE_URL="https://relay.example/v1",
+        local = Mock(
+            OPENAI_BASE_URL="https://relay.example/v1",
             OPENAI_MODEL="visual", OPENAI_API_KEY="relay-test",
             DEEPSEEK_BASE_URL="https://api.deepseek.com", DEEPSEEK_API_KEY="",
             DEEPSEEK_MODEL="deepseek-flash", DEEPSEEK_RELAY_MODEL="custom-flash",
+            MODELBEST_BASE_URL="https://api.modelbest.cn/v1/",
+            MODELBEST_MODEL="MiniCPM-V-4.7-1B", MODELBEST_API_KEY="modelbest-test",
         )
-        with patch.object(relay, "config", config):
+        with patch.object(relay, "local_config", local), patch.object(relay.config, "ACTIVE_PROFILE", "gpt"):
             self.assertEqual(relay.settings()[1:], ("visual", "relay-test"))
-            config.ACTIVE_PROFILE = "deepseek"
+            relay.config.ACTIVE_PROFILE = "deepseek"
             with self.assertRaisesRegex(RuntimeError, "DEEPSEEK_API_KEY"):
                 relay.settings()
             os.environ.update(OPENAI_API_KEY="relay-env", DEEPSEEK_API_KEY="official-test")
@@ -55,21 +57,48 @@ class AgentTest(unittest.TestCase):
             self.assertEqual(relay.settings(), (
                 "https://relay.example/v1/chat/completions", "custom-flash", "relay-env"
             ))
+            os.environ["GEOPT_PROFILE"] = "minicpm"
+            self.assertEqual(relay.settings(), (
+                "https://api.modelbest.cn/v1/chat/completions", "MiniCPM-V-4.7-1B", "modelbest-test"
+            ))
+            os.environ["MODELBEST_BASE_URL"] = "https://other.example/v1"
+            with self.assertRaisesRegex(RuntimeError, "MODELBEST_API_KEY"):
+                relay.settings()
+            os.environ.update(MODELBEST_API_KEY="other-test", MODELBEST_MODEL="other-vision")
+            self.assertEqual(relay.settings(), (
+                "https://other.example/v1/chat/completions", "other-vision", "other-test"
+            ))
 
     def test_loop_repeats_real_motion_and_stops_on_success(self):
-        console = Mock()
+        console = Mock(agent_model="vendor/demo")
         console.complete.return_value = frame(0)
         console.execute.side_effect = [
-            (frame(i, "Success" if i == 7 else "Pick"), [f"{i:04}.png"])
-            for i in range(1, 8)
+            frame(i, "Success" if i == 7 else "Pick") for i in range(1, 8)
         ]
-        console.observe.side_effect = lambda s, h, _: {"state": s, "history": list(h)}
-        model = Mock(return_value={"action": "lower", "fine": False})
+        console.observe.side_effect = lambda s, h: {
+            "state": s, "history": list(h), "image": base64.b64encode(b"frame").decode()
+        }
+        stats = RunStats()
+
+        def decide(observation):
+            stats.calls.extend([{"total_tokens": 20}, {"total_tokens": 5}])
+            return {"action": "lower", "fine": False}
+
+        model = Mock(side_effect=decide)
         with tempfile.TemporaryDirectory() as tmp:
-            result = run(console, model, "astar", 10, Path(tmp))
+            console.directory = Path(tmp)
+            result = run(console, model, "astar", 10, stats)
             records = [json.loads(line) for line in (Path(tmp) / "actions.jsonl").read_text().splitlines()]
-            self.assertEqual(records[-1]["clicks"], ["0007.png"])
-            self.assertEqual(records[-1]["clip"], "actions/0007.mp4")
+            self.assertEqual(records[-1]["total_tokens"], 25)
+            self.assertEqual(records[-1]["status"], "Success")
+            self.assertFalse({"clicks", "clip", "before", "after", "usage"} & records[-1].keys())
+            self.assertEqual((Path(tmp) / "observations/0007.png").read_bytes(), b"frame")
+            report = json.loads((Path(tmp) / "summary.json").read_text())
+            self.assertEqual(report["model"], "vendor/demo")
+            self.assertEqual(report["scene_id"], 1)
+            self.assertEqual(report["total_tokens"], 175)
+            self.assertNotIn("total_tokens_reported", report)
+            self.assertNotIn("cost", report)
         self.assertIn("Success", result)
         self.assertEqual(model.call_count, 7)
         self.assertEqual(console.execute.call_count, 7)
@@ -97,7 +126,7 @@ class AgentTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 relay.validate(bad, relay.ACTIONS)
 
-    @patch.dict(os.environ, OPENAI_BASE_URL="http://localhost/v1", OPENAI_MODEL="mock")
+    @patch.dict(os.environ, GEOPT_PROFILE="gpt", OPENAI_BASE_URL="http://localhost/v1", OPENAI_MODEL="mock")
     @patch("grasp_agent.relay.post")
     def test_bad_output_is_bounded_and_context_is_recent(self, post):
         from io import BytesIO
@@ -116,8 +145,14 @@ class AgentTest(unittest.TestCase):
             "choices": [{"message": {"content": '{"action":"check","fine":false}'}}],
         }
         calls = []
+        prompts = []
         with self.assertRaisesRegex(ValueError, "连续两次"):
-            relay.decide(data, calls)
+            relay.decide(data, calls, on_prompt=prompts.append)
+        self.assertEqual([p["attempt"] for p in prompts], [1, 2])
+        first, retry = (p["messages"] for p in prompts)
+        self.assertEqual(first, retry[:-1])
+        self.assertIn("输出无效", retry[-1]["content"])
+        self.assertNotIn(data["image"], json.dumps(prompts))
         self.assertEqual(summarize(calls)["total_tokens"], 102)
         self.assertEqual(post.call_count, 2)
         content = post.call_args.args[1]["messages"][1]["content"]
@@ -159,6 +194,14 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(data["requests"], 3)
         self.assertEqual(data["cost_requests"], 2)
         self.assertEqual(data["cost"], 0.033)
+        with tempfile.TemporaryDirectory() as tmp:
+            stats = RunStats()
+            stats.calls = calls
+            stats.save(Path(tmp), "demo")
+            report = json.loads((Path(tmp) / "summary.json").read_text())
+            self.assertEqual(report["total_tokens_reported"], 2)
+            self.assertEqual(report["cost_requests"], 2)
+            self.assertEqual(report["cost"], 0.033)
         self.assertIsNone(summarize([{}])["total_tokens"])
         self.assertIsNone(summarize([{}])["cost"])
         calls[0]["currency"] = "USD"

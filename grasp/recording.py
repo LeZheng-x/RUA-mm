@@ -24,11 +24,14 @@ class Recording:
         self.run_id = None
 
     def start(self, run_id):
-        if not isinstance(run_id, str) or not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9]{6}", run_id):
+        # Accept exactly one model directory plus a timestamp, or an older client ID.
+        if not isinstance(run_id, str) or not re.fullmatch(
+            r"(?:[\w-][\w.-]{0,79}/)?[0-9]{8}-[0-9]{6}-[0-9]{6}", run_id
+        ):
             raise ValueError("无效录制编号")
         folder = ROOT / "output" / "grasp_agent" / run_id
         target = folder / "mujoco.mp4"
-        if not folder.is_dir() or folder.is_symlink() or target.exists():
+        if not folder.is_dir() or folder.parent.is_symlink() or folder.is_symlink() or target.exists():
             raise ValueError("录制目录不存在或已录制")
         with self.lock:
             if self.frames is not None:

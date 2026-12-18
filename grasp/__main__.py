@@ -22,10 +22,11 @@ if sys.platform.startswith("linux"):
 import mujoco
 from PIL import Image
 
+import config
 from grasp.control import DT, Session
 from grasp.observer import observe
 from grasp.recording import Recording
-from grasp.scene import scene_info
+from grasp.scene import LAYOUTS, layout_boxes, scene_info
 from model import ROOT, build_model
 
 WEB = Path(__file__).with_name("web")
@@ -97,6 +98,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise TypeError
             if "expected_id" in cmd and not isinstance(cmd["expected_id"], str):
                 raise TypeError
+            if "agent_model" in cmd and not isinstance(cmd["agent_model"], str):
+                raise TypeError
             planner = cmd.get("planner", "astar")
             if not isinstance(planner, str):
                 raise TypeError
@@ -123,6 +126,7 @@ class Handler(BaseHTTPRequestHandler):
                     planner,
                     cmd.get("scene_id"),
                     cmd.get("expected_id"),
+                    cmd.get("agent_model"),
                 ),
                 result,
             )
@@ -140,7 +144,7 @@ def auto_agent(port):
     if not shutil.which("ffmpeg"):
         command.extend(["--with", "imageio-ffmpeg"])
     command.extend(["python", "-m", "grasp_agent", "--port", str(port)])
-    if DESKTOP:
+    if config.SHOW_BROWSER and DESKTOP:
         command.append("--show")
     print("自动启动视觉智能体 · A* 导航", flush=True)
     try:
@@ -228,7 +232,7 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument(
         "--agent_auto", "--agent-auto", action="store_true",
-        help="启动控制台后自动运行视觉智能体，桌面环境同时打开浏览器",
+        help="启动控制台后自动运行视觉智能体，默认在后台录制浏览器画面",
     )
     parser.add_argument("--checkpoint", type=Path, help="Nav latest.pt")
     parser.add_argument(
@@ -238,6 +242,12 @@ def main():
         help="Open a separate third-person MuJoCo window (default on desktop)",
     )
     args = parser.parse_args()
+    scene_id = config.SCENE_ID
+    try:
+        layout_boxes(scene_id)
+    except ValueError:
+        parser.error(f"config.py 中的 SCENE_ID 必须是 1 到 {len(LAYOUTS)} 的整数")
+    print(f"场景 {scene_id:02} · {LAYOUTS[scene_id - 1][0]}", flush=True)
     path = args.checkpoint or max(
         ROOT.glob("runs/navigation/*/latest.pt"), key=lambda p: p.stat().st_mtime_ns, default=None
     )
@@ -255,7 +265,8 @@ def main():
         print("未找到 Nav 权重，使用 A* 导航")
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
         try:
-            run(server, Session(model, nav), viewer=args.viewer, agent_auto=args.agent_auto)
+            session = Session(model, nav, scene_id=scene_id)
+            run(server, session, viewer=args.viewer, agent_auto=args.agent_auto)
         except KeyboardInterrupt:
             pass
 

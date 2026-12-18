@@ -12,14 +12,16 @@ from types import SimpleNamespace
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+import config
+
 from .stats import usage
 
 try:
-    config = import_module(".local_config", __package__)
+    local_config = import_module(".local_config", __package__)
 except ModuleNotFoundError as exc:
     if exc.name != f"{__package__}.local_config":
         raise
-    config = SimpleNamespace()
+    local_config = SimpleNamespace()
 
 SIZE = (1280, 800)
 _prompted_key = None
@@ -115,19 +117,34 @@ class ModelAuthError(RuntimeError):
         super().__init__(f"模型认证失败 HTTP 401 · {detail}")
 
 
-def post(url, body, key=None, timeout=90, *, via_relay=False, calls=None):
+def post(url, body, key=None, timeout=90, *, via_relay=False, calls=None, on_model=None,
+         on_prompt=None):
     headers = {"Content-Type": "application/json"}
     if key:
         headers["Authorization"] = f"Bearer {key}"
+    if via_relay and on_prompt:
+        headers["X-GeoPT-Prompts"] = "1"
     req = Request(url, json.dumps(body, ensure_ascii=False).encode(), headers)
+
+    def read_relay(response):
+        if calls is not None:
+            read_usage(response.headers, calls)
+        if on_model and "X-GeoPT-Model" in response.headers:
+            on_model(json.loads(response.headers["X-GeoPT-Model"]))
+        if on_prompt and response.headers.get("X-GeoPT-Prompts") == "1":
+            payload = json.load(response)
+            for prompt in payload["prompts"]:
+                on_prompt(prompt)
+            return payload["decision"]
+        if response.status == 200:
+            return json.load(response)
+
     try:
         with urlopen(req, timeout=timeout) as response:
-            if via_relay and calls is not None:
-                read_usage(response.headers, calls)
-            return json.load(response)
+            return read_relay(response) if via_relay else json.load(response)
     except HTTPError as exc:
-        if via_relay and calls is not None:
-            read_usage(exc.headers, calls)
+        if via_relay:
+            read_relay(exc)
         # Only propagate the local adapter's fixed diagnostic, never upstream text.
         if via_relay and exc.code == 502:
             status = exc.headers.get("X-GeoPT-Model-Auth")
@@ -163,33 +180,46 @@ def prompt_key():
     _prompted_key = key
 
 
+# The provider selects the endpoint and key together, even for a relayed model.
+# profile -> (provider, model setting, default base URL, default model)
+PROFILES = {
+    "gpt": ("OPENAI", "OPENAI_MODEL", "", ""),
+    "deepseek": ("DEEPSEEK", "DEEPSEEK_MODEL", "https://api.deepseek.com", "deepseek-flash"),
+    "deepseek_relay": ("OPENAI", "DEEPSEEK_RELAY_MODEL", "", "deepseek-flash"),
+    "minicpm": ("MODELBEST", "MODELBEST_MODEL", "https://api.modelbest.cn/v1", "MiniCPM-V-4.7-1B"),
+}
+
+
+def model_config():
+    """Resolve the selected model even for a preview without credentials."""
+    profile = os.getenv("GEOPT_PROFILE", config.ACTIVE_PROFILE)
+    if profile not in PROFILES:
+        raise ValueError(f"ACTIVE_PROFILE 或 GEOPT_PROFILE 请选择 {'、'.join(PROFILES)}")
+    provider, name, default_base, default_model = PROFILES[profile]
+    model = os.getenv(name, getattr(local_config, name, default_model)).strip()
+    return provider, name, default_base, model
+
+
 def settings():
-    profile = os.getenv("GEOPT_PROFILE", getattr(config, "ACTIVE_PROFILE", "gpt"))
-    if profile not in ("gpt", "deepseek", "deepseek_relay"):
-        raise ValueError("ACTIVE_PROFILE 请选择 gpt、deepseek 或 deepseek_relay")
-    official = profile == "deepseek"
-    provider = "DEEPSEEK" if official else "OPENAI"
-    base = getattr(config, provider + "_BASE_URL", "https://api.deepseek.com" if official else "")
+    provider, name, default_base, model = model_config()
+    base = getattr(local_config, provider + "_BASE_URL", default_base)
     url = os.getenv(provider + "_BASE_URL", base).strip().rstrip("/")
-    name = {"gpt": "OPENAI_MODEL", "deepseek": "DEEPSEEK_MODEL",
-            "deepseek_relay": "DEEPSEEK_RELAY_MODEL"}[profile]
-    model = os.getenv(name, getattr(config, name, "" if profile == "gpt" else "deepseek-flash")).strip()
     if not url or not model:
         raise RuntimeError(f"请设置 {provider}_BASE_URL 和 {name}")
     # An override for another provider must not inherit the local provider's key.
     key_name = provider + "_API_KEY"
-    local_key = getattr(config, key_name, "") if url == base.rstrip("/") else ""
+    local_key = getattr(local_config, key_name, "") if url == base.rstrip("/") else ""
     key = _prompted_key or os.getenv(key_name, local_key).strip()
-    if official and not key:
-        raise RuntimeError("请在 grasp_agent/local_config.py 填写 DEEPSEEK_API_KEY")
     if key.lower().startswith("bearer "):
         key = key[7:].strip()
+    if provider != "OPENAI" and not key:
+        raise RuntimeError(f"请在 grasp_agent/local_config.py 填写 {key_name}")
     if key and (not key.isascii() or not key.isprintable() or " " in key):
         raise ValueError(f"{key_name} 格式无效，请只填写服务商的密钥")
     return url + "/chat/completions", model, key or None
 
 
-def decide(observation, calls=None):
+def decide(observation, calls=None, *, on_prompt=None):
     url, model, key = settings()
     if not isinstance(observation, dict) or not isinstance(
         observation.get("history"), list
@@ -221,10 +251,32 @@ def decide(observation, calls=None):
         {"role": "user", "content": content},
     ]
     body = {"model": model, "messages": messages}
+    if model == "MiniCPM-V-4.7-1B":
+        # This model sometimes omits fine when the image is the last input.
+        content.append({
+            "type": "text",
+            "text": (
+                '只输出一个 JSON 对象，必须同时写出 "action" 和 "fine" 两个字段。'
+                'action 只能填 actions 中的英文键名，fine 只能填布尔值 true 或 false。常规动作使用 false。'
+            ),
+        })
+        body["temperature"] = 0
     if os.getenv("GEOPT_JSON_MODE", "1") != "0":
         body["response_format"] = {"type": "json_object"}
     # Repair invalid output once against the same observation, without executing anything.
     for attempt in range(2):
+        if on_prompt:
+            # Snapshot the messages before a retry appends its correction. The
+            # caller stores the original PNG once for all attempts at this step.
+            parts = [
+                {"type": "image"} if part["type"] == "image_url" else part
+                for part in content
+            ]
+            on_prompt({
+                "attempt": attempt + 1,
+                "model": model,
+                "messages": [messages[0], {"role": "user", "content": parts}, *messages[2:]],
+            })
         if calls is not None:
             calls.append({})
         result = post(url, body, key)
@@ -253,8 +305,25 @@ class Relay(BaseHTTPRequestHandler):
 
     calls = ()
 
+    def respond(self, decision, status=200, auth=None):
+        self.send_response(status)
+        if auth:
+            self.send_header("X-GeoPT-Model-Auth", auth)
+        if self.calls:
+            self.send_header("X-GeoPT-Model", json.dumps(model_config()[-1]))
+        # Keep the two-field /decide response for clients without prompt logging.
+        if self.prompts is not None:
+            self.send_header("X-GeoPT-Prompts", "1")
+            decision = {"decision": decision, "prompts": self.prompts}
+        data = json.dumps(decision, ensure_ascii=False).encode()
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_POST(self):
         self.calls = []
+        self.prompts = [] if self.headers.get("X-GeoPT-Prompts") == "1" else None
         if self.path != "/decide":
             return self.send_error(404)
         if self.headers.get_content_type() != "application/json":
@@ -263,25 +332,21 @@ class Relay(BaseHTTPRequestHandler):
             size = int(self.headers["Content-Length"])
             if not 0 < size <= 8 * 1024 * 1024:
                 return self.send_error(413)
-            result = decide(json.loads(self.rfile.read(size)), self.calls)
-        except ModelAuthError as exc:
-            self.send_response(502)
-            self.send_header(
-                "X-GeoPT-Model-Auth", "rejected" if exc.sent else "missing"
+            result = decide(
+                json.loads(self.rfile.read(size)), self.calls,
+                on_prompt=self.prompts.append if self.prompts is not None else None,
             )
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-            return
+        except ModelAuthError as exc:
+            return self.respond(None, 502, "rejected" if exc.sent else "missing")
         except (ValueError, TypeError, KeyError):
+            if self.prompts is not None:
+                return self.respond(None, 400)
             return self.send_error(400, "Invalid observation or model output")
         except (OSError, RuntimeError):
+            if self.prompts is not None:
+                return self.respond(None, 502)
             return self.send_error(502, "Model request failed")
-        data = json.dumps(result).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+        self.respond(result)
 
 
 if __name__ == "__main__":

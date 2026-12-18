@@ -84,19 +84,27 @@ class RunStats:
         self.inference = 0.0
         self.calls = []
         self.steps = 0
+        self.scene_id = None
         self.status = "Stopped"
 
-    def save(self, directory):
+    def save(self, directory, model):
         elapsed = round(monotonic() - self.start, 3)
         data = {
+            "model": model,
+            "scene_id": self.scene_id,
             "status": self.status,
             "elapsed_seconds": elapsed,
             "inference_seconds": round(self.inference, 3),
             "steps": self.steps,
             **summarize(self.calls),
         }
+        # Coverage is useful only when some, but not all, requests reported a value.
+        summary = {k: v for k, v in data.items() if v is not None}
+        for key in ("input_tokens_reported", "output_tokens_reported", "total_tokens_reported", "cost_requests"):
+            if data[key] in (0, data["requests"]):
+                del summary[key]
         (directory / "summary.json").write_text(
-            json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+            json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
         )
 
         def show(key, count):
