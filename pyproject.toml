@@ -10,5 +10,6 @@ dependencies = [
     "numpy>=2",
     "pycollada>=0.9",
     "pyyaml>=6.0.5",
+    "tensorboard>=2.22.0",
     "trimesh>=4.5",
 ]

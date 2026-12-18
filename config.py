@@ -1,15 +1,16 @@
 """GeoPT 抓取入篮启动配置。修改后重新启动仿真和智能体。"""
 
 # ACTIVE_PROFILE 填写左侧配置名，右侧为本地配置的模型名和调用方式。
+# "kimi"             kimi-k3.1-pro      Kimi 官方直连
 # "minicpm"          MiniCPM-V-4.7-35B  ModelBest 直连
 # "gpt"              gpt-6.3-astra     中转站
 # "deepseek"         deepseek-flash    DeepSeek 官方直连
 # "deepseek_relay"   deepseek-flash    中转站
 # 各服务的地址、模型名和密钥保存在 grasp_agent/local_config.py。
-ACTIVE_PROFILE = "deepseek"
+ACTIVE_PROFILE = "gpt"
 
 # 每个任务最多执行的智能体动作数。一次导航计一步，模型重试不计步。
-AGENT_MAX_STEPS = 50
+AGENT_MAX_STEPS = 80
 
 # 场景编号填 1 到 20 的整数，与网页「场景」下拉框对应。
 SCENE_ID = 18

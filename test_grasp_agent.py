@@ -6,6 +6,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from grasp_agent import relay
@@ -34,6 +35,47 @@ def frame(n, status="Pick"):
 
 
 class AgentTest(unittest.TestCase):
+    @patch.dict(os.environ, GEOPT_PROFILE="kimi", OPENAI_API_KEY="other-test", clear=True)
+    @patch.object(relay, "local_config", SimpleNamespace())
+    @patch("grasp_agent.relay.post")
+    def test_kimi_vision_and_provider_isolation(self, post):
+        from io import BytesIO
+
+        from PIL import Image
+
+        with self.assertRaisesRegex(RuntimeError, "MOONSHOT_API_KEY"):
+            relay.settings()
+        relay.local_config.MOONSHOT_API_KEY = "kimi-test"
+        image = BytesIO()
+        Image.new("RGB", relay.SIZE).save(image, "PNG")
+        data = {
+            "image": base64.b64encode(image.getvalue()).decode(),
+            "state": frame(0), "history": [],
+        }
+        action = {"action": "nav_pick", "fine": False}
+        post.return_value = {
+            "choices": [{"message": {"reasoning_content": "ignored", "content": json.dumps(action)}}],
+            "usage": {"prompt_tokens": 400, "completion_tokens": 50},
+        }
+        calls = []
+        self.assertEqual(relay.decide(data, calls), action)
+        url, body, key = post.call_args.args
+        self.assertEqual((url, key), ("https://api.moonshot.cn/v1/chat/completions", "kimi-test"))
+        self.assertEqual(body["model"], "kimi-k3.1-pro")
+        self.assertEqual(body["reasoning_effort"], "low")
+        self.assertEqual(body["response_format"], {"type": "json_object"})
+        self.assertNotIn("temperature", body)
+        self.assertNotIn("thinking", body)
+        parts = body["messages"][1]["content"]
+        self.assertEqual(parts[1]["image_url"]["url"], "data:image/png;base64," + data["image"])
+        self.assertEqual(summarize(calls)["total_tokens"], 450)
+        os.environ["MOONSHOT_REASONING_EFFORT"] = "high"
+        relay.decide(data)
+        self.assertEqual(post.call_args.args[1]["reasoning_effort"], "high")
+        os.environ["MOONSHOT_BASE_URL"] = "https://other.example/v1"
+        with self.assertRaisesRegex(RuntimeError, "MOONSHOT_API_KEY"):
+            relay.settings()
+
     @patch.dict(os.environ, clear=True)
     def test_provider_switch_keeps_keys_separate(self):
         local = Mock(

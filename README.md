@@ -5,7 +5,7 @@
 在仓库根目录的 [config.py](config.py) 选择模型配置和启动场景。例如用 MiniCPM 测试场景 18。
 
 ```python
-ACTIVE_PROFILE = "minicpm"  # 可选 minicpm、gpt、deepseek、deepseek_relay
+ACTIVE_PROFILE = "minicpm"  # 可选 minicpm、kimi、gpt、deepseek、deepseek_relay
 SCENE_ID = 18               # 1 至 20，编号和名称见 config.py
 SHOW_BROWSER = False        # 改为 True 可在桌面显示智能体浏览器
 ```
@@ -65,12 +65,21 @@ uv run --no-project --with playwright python -m grasp_agent --snapshot
 
 | ACTIVE_PROFILE | 调用方式 | 配置项 |
 | --- | --- | --- |
+| `"kimi"` | [Kimi 官方直连](https://platform.kimi.com/docs/api/overview) | 填写 `MOONSHOT_API_KEY`，默认 `MOONSHOT_BASE_URL = "https://api.moonshot.cn/v1"`、`MOONSHOT_MODEL = "kimi-k3.1-pro"` |
 | `"minicpm"` | ModelBest 直连 | 填写 `MODELBEST_API_KEY`，默认 `MODELBEST_BASE_URL = "https://api.modelbest.cn/v1"`、`MODELBEST_MODEL = "MiniCPM-V-4.7-1B"` |
 | `"gpt"` | 当前 OpenAI 兼容服务 | `OPENAI_BASE_URL`、`OPENAI_MODEL`、`OPENAI_API_KEY` |
 | `"deepseek"` | DeepSeek 官方直连 | 填写 `DEEPSEEK_API_KEY`，默认地址为 `https://api.deepseek.com`，默认 `DEEPSEEK_MODEL = "deepseek-flash"` |
 | `"deepseek_relay"` | 通过当前中转站调用 Flash | 沿用 `OPENAI_BASE_URL` 和 `OPENAI_API_KEY`，将 `DEEPSEEK_RELAY_MODEL` 设为中转站提供的视觉模型 ID |
 
 临时切换可运行 `GEOPT_PROFILE=deepseek rl/.venv/bin/python -m grasp --agent_auto`。同名环境变量优先，切换到其他地址时需提供对应密钥。[DeepSeek Flash 支持 PNG 截图](https://api-docs.deepseek.com/zh-cn/guides/vision/)，经第三方调用时还需确认中转站开放了该模型和图片输入。
+
+使用 Kimi 时，将 [Kimi 开放平台密钥](https://platform.kimi.com/console/api-keys) 填到 `grasp_agent/local_config.py` 的 `MOONSHOT_API_KEY`，或设置同名环境变量。将 `config.py` 中的 `ACTIVE_PROFILE` 设为 `"kimi"`，或只在本次运行时切换模型。
+
+```bash
+GEOPT_PROFILE=kimi rl/.venv/bin/python -m grasp --agent_auto
+```
+
+GeoPT 为 `kimi-k3.1-pro` 默认设置 `MOONSHOT_REASONING_EFFORT = "low"`，优先缩短单步决策时间。可在本地配置或环境变量中改用 `high` 或 `max`。参见 [Kimi 推理强度说明](https://platform.kimi.com/docs/guide/use-reasoning-effort)。
 
 也可以按下方示例设置支持图片输入的 OpenAI 兼容中转地址和模型名。程序会在地址后追加 `/chat/completions`。如需认证，在终端设置 `OPENAI_API_KEY`。中转服务不支持 `response_format` 时可设置 `GEOPT_JSON_MODE=0`，本地仍严格校验返回值。
 

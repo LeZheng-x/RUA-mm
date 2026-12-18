@@ -184,18 +184,23 @@ def prompt_key():
 # profile -> (provider, model setting, default base URL, default model)
 PROFILES = {
     "gpt": ("OPENAI", "OPENAI_MODEL", "", ""),
+    "kimi": ("MOONSHOT", "MOONSHOT_MODEL", "https://api.moonshot.cn/v1", "kimi-k3.1-pro"),
     "deepseek": ("DEEPSEEK", "DEEPSEEK_MODEL", "https://api.deepseek.com", "deepseek-flash"),
     "deepseek_relay": ("OPENAI", "DEEPSEEK_RELAY_MODEL", "", "deepseek-flash"),
     "minicpm": ("MODELBEST", "MODELBEST_MODEL", "https://api.modelbest.cn/v1", "MiniCPM-V-4.7-1B"),
 }
 
 
-def model_config():
-    """Resolve the selected model even for a preview without credentials."""
+def active_profile():
     profile = os.getenv("GEOPT_PROFILE", config.ACTIVE_PROFILE)
     if profile not in PROFILES:
         raise ValueError(f"ACTIVE_PROFILE 或 GEOPT_PROFILE 请选择 {'、'.join(PROFILES)}")
-    provider, name, default_base, default_model = PROFILES[profile]
+    return profile
+
+
+def model_config():
+    """Resolve the selected model even for a preview without credentials."""
+    provider, name, default_base, default_model = PROFILES[active_profile()]
     model = os.getenv(name, getattr(local_config, name, default_model)).strip()
     return provider, name, default_base, model
 
@@ -251,6 +256,13 @@ def decide(observation, calls=None, *, on_prompt=None):
         {"role": "user", "content": content},
     ]
     body = {"model": model, "messages": messages}
+    if active_profile() == "kimi" and model == "kimi-k3.1-pro":
+        effort = os.getenv(
+            "MOONSHOT_REASONING_EFFORT", getattr(local_config, "MOONSHOT_REASONING_EFFORT", "low")
+        )
+        if effort not in ("low", "high", "max"):
+            raise ValueError("MOONSHOT_REASONING_EFFORT 请选择 low、high 或 max")
+        body["reasoning_effort"] = effort
     if model == "MiniCPM-V-4.7-1B":
         # This model sometimes omits fine when the image is the last input.
         content.append({
