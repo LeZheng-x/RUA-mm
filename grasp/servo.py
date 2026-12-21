@@ -16,17 +16,22 @@ from rl.grasp.simulation import cameras, resting, rgb_pair, servo_tick, stable_l
 from rl.grasp.skill import HEIGHT, PERIOD, WIDTH
 
 
+def resolve_checkpoint(checkpoint):
+    if checkpoint is None:
+        raise ValueError("S0_CHECKPOINT 未配置，请填写 servo.pt 路径")
+    path = Path(checkpoint).expanduser()
+    if not path.is_absolute():
+        path = ROOT / path
+    if not path.is_file():
+        raise ValueError(f"找不到 S0 权重 {path}，请检查 S0_CHECKPOINT 路径")
+    return path
+
+
 @contextmanager
 def load_servo(model, target, checkpoint, timeout):
     if not isinstance(timeout, (int, float)) or not isfinite(timeout) or timeout <= 0:
         raise ValueError("S0_TIMEOUT 必须是正数")
-    path = (
-        ROOT / Path(checkpoint)
-        if checkpoint is not None
-        else max(ROOT.glob("runs/grasp/*/servo.pt"), key=lambda p: p.stat().st_mtime_ns, default=None)
-    )
-    if path is None or not path.is_file():
-        raise ValueError(f"找不到 S0 权重 {path or 'runs/grasp/*/servo.pt'}，请配置 S0_CHECKPOINT 或运行 train_grasp.py")
+    path = resolve_checkpoint(checkpoint)
 
     import torch
 

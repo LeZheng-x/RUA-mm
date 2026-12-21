@@ -10,7 +10,7 @@ import torch
 from grasp.scene import DOCK, OBJECT
 from rl.grasp.policy import GraspPolicy
 from rl.grasp.simulation import Table, Teacher, rollout, sample_layout
-from rl.grasp.skill import HEIGHT, PERIOD, SHAPES, TARGETS, WIDTH, Target
+from rl.grasp.skill import HEIGHT, PERIOD, SHAPES, TARGETS, VIEWS, WIDTH, Target
 
 
 class GraspSkillTest(unittest.TestCase):
@@ -23,6 +23,7 @@ class GraspSkillTest(unittest.TestCase):
         self.table.reset(self.layout)
 
     def test_semantic_contract(self):
+        self.assertEqual(VIEWS, ("front_rgb", "wrist_rgb"))
         with self.assertRaises(TypeError):
             Target(color="blue", shape="box", position="left")
         with self.assertRaises(ValueError):

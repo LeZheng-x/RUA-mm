@@ -40,7 +40,10 @@ def summary(frame):
     state["gap_cm"] = round(frame["gap"] * 100, 1)
     state["hint"] = frame["hint"]
     if frame.get("grasp_mode") == "s0":
-        for key in ("grasp_mode", "grasp_ready", "release_aligned", "target"):
+        for key in (
+            "grasp_mode", "grasp_ready", "release_aligned", "arm_recovery_pending",
+            "arm_recovering", "target",
+        ):
             state[key] = frame[key]
     return state
 
@@ -107,6 +110,8 @@ class Console:
                         mode, message, count, station, planner, height: tip[2], gap,
                         grasp_mode: current.grasp_mode, grasp_ready: current.grasp_ready,
                         release_aligned: current.release_aligned,
+                        arm_recovery_pending: current.arm_recovery_pending,
+                        arm_recovering: current.arm_recovering,
                         target: current.target, target_label: current.target_label,
                         hint: $('hint').textContent};
             }""",

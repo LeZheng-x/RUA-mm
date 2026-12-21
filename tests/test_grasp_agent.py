@@ -208,19 +208,35 @@ class AgentTest(unittest.TestCase):
         state.update(grasp_mode="direct", release_aligned=False)
         self.assertIn("open", relay.available(state))
 
+    def test_s0_recovery_only_allows_place_navigation(self):
+        state = dict(
+            frame(2, "Place"), grasp_mode="s0", held=True, lifted=True,
+            arm_recovery_pending=True,
+            target={"color": "orange", "shape": "cylinder"},
+        )
+        self.assertEqual(set(relay.available(state)), {"nav_place"})
+        prompt = relay.system_prompt(state)
+        self.assertIn("前 2.4 秒平滑收回", prompt)
+        self.assertIn("只选择放置导航", prompt)
+
     def test_s2_to_s0_loop_hands_control_back_for_placement(self):
         target = {"color": "orange", "shape": "cylinder"}
         states = [
             dict(frame(0), grasp_mode="s0", grasp_ready=False,
-                 target=target, target_label="橙色圆柱"),
+                 target=target, target_label="橙色圆柱",
+                 arm_recovery_pending=False, arm_recovering=False),
             dict(frame(1), grasp_mode="s0", grasp_ready=True,
-                 target=target, target_label="橙色圆柱"),
+                 target=target, target_label="橙色圆柱",
+                 arm_recovery_pending=False, arm_recovering=False),
             dict(frame(2, "Place"), grasp_mode="s0", grasp_ready=False,
-                 held=True, lifted=True, target=target, target_label="橙色圆柱"),
+                 held=True, lifted=True, target=target, target_label="橙色圆柱",
+                 arm_recovery_pending=True, arm_recovering=False),
             dict(frame(3, "Place"), grasp_mode="s0", grasp_ready=False,
-                 held=True, lifted=True, target=target, target_label="橙色圆柱"),
+                 held=True, lifted=True, target=target, target_label="橙色圆柱",
+                 arm_recovery_pending=False, arm_recovering=False),
             dict(frame(4, "Success"), grasp_mode="s0", grasp_ready=False,
-                 lifted=True, target=target, target_label="橙色圆柱"),
+                 lifted=True, target=target, target_label="橙色圆柱",
+                 arm_recovery_pending=False, arm_recovering=False),
         ]
         for i, state in enumerate(states):
             state["release_aligned"] = i == 3

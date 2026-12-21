@@ -9,7 +9,7 @@ from controls import Teleop
 from grasp.control import DT
 from grasp.scene import OBJECT, TOP
 from model import build_model
-from rl.grasp.skill import COLORS, HEIGHT, PERIOD, SHAPES, WIDTH, Target
+from rl.grasp.skill import COLORS, HEIGHT, PERIOD, SHAPES, VIEWS, WIDTH, Target
 
 
 @dataclass(frozen=True)
@@ -36,13 +36,7 @@ def shapes_for(repeated_shape):
 
 
 def cameras():
-    result = []
-    for elevation in (-90, -18):
-        cam = mujoco.MjvCamera()
-        cam.lookat[:] = [2.67, 0, 0.64]
-        cam.distance, cam.azimuth, cam.elevation = 0.56, 180, elevation
-        result.append(cam)
-    return result
+    return VIEWS
 
 
 def rgb_pair(renderer, data, views, *, far=None):

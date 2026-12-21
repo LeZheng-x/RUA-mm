@@ -57,15 +57,19 @@ def robot_spec(*, training=False) -> mujoco.MjSpec:
     )
     spec = mujoco.MjSpec.from_string(ET.tostring(robot, encoding="unicode"))
     spec.body("mid360_link").add_site(name=SITE, size=[0.005, 0, 0], rgba=[0, 0, 0, 0])
-    # MuJoCo looks down local -Z with +Y upward. Offset the front lens past the MID-360.
-    for name, parent, pos, pitch, fovy in (
-        ("front_rgb", "cube_link", [0.114, -0.073, 0.035], -0.09, 76),
-        ("wrist_rgb", "link06", [0.031, 0, 0.079], 0.49, 77),
+    # MuJoCo looks down local -Z with +Y upward. The elevated chassis view is
+    # offset behind the arm and aimed back toward the tabletop.
+    for name, parent, pos, yaw, pitch, fovy in (
+        ("front_rgb", "cube_link", [0.0, 0.0, 0.8], 0, 0.4, 76),
+        ("wrist_rgb", "link06", [0.031, 0, 0.079], 0, 0.49, 77),
     ):
         spec.body(parent).add_camera(
             name=name,
             pos=pos,
-            xyaxes=[0, -1, 0, sin(pitch), 0, cos(pitch)],
+            xyaxes=[
+                sin(yaw), -cos(yaw), 0,
+                sin(pitch) * cos(yaw), sin(pitch) * sin(yaw), cos(pitch),
+            ],
             fovy=fovy,
             resolution=[640, 480],
         )

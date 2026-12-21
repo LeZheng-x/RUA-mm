@@ -51,7 +51,9 @@ class GraspTest(unittest.TestCase):
         wrist = self.data.cam("wrist_rgb")
         initial_front = front.xpos.copy()
         initial_wrist = wrist.xpos.copy()
-        self.assertGreater(front.xpos[0] - self.data.body("cube_link").xpos[0], 0.1)
+        self.assertAlmostEqual(
+            front.xpos[0] - self.data.body("cube_link").xpos[0], 0.0, places=6
+        )
         self.perform("E", "E")
         np.testing.assert_allclose(front.xpos, initial_front, atol=0.001)
         self.assertGreater(wrist.xpos[0] - initial_wrist[0], 0.03)
@@ -59,6 +61,14 @@ class GraspTest(unittest.TestCase):
         np.testing.assert_allclose(front.xpos - initial_front, [0.1, 0, 0], atol=0.002)
         self.perform("back", fine=True)
         self.assertAlmostEqual(self.data.qpos[0] - START[0], 0.08, places=3)
+
+    def test_front_camera_is_high_and_looks_down(self):
+        camera = self.data.cam("front_rgb")
+        forward = -camera.xmat.reshape(3, 3)[:, 2]
+        self.assertGreater(camera.xpos[2], 0.9)
+        self.assertGreater(forward[0], 0.9)
+        self.assertAlmostEqual(forward[1], 0.0, places=6)
+        self.assertLess(forward[2], -0.3)
 
     def lift_object(self):
         self.data.ctrl[:2] = self.data.qpos[:2] = DOCK
@@ -207,7 +217,7 @@ class GraspTest(unittest.TestCase):
         mujoco.mj_forward(self.model, s.data)
         self.assertFalse(s.release_aligned)
 
-    def test_s0_place_route_reverses_before_turning_and_offsets_dock(self):
+    def test_s0_place_route_starts_at_dock_without_retreat(self):
         from rl.grasp.skill import Target
 
         model = build_model(grasp=True, grasp_target=Target("orange", "cylinder"))
@@ -220,36 +230,53 @@ class GraspTest(unittest.TestCase):
 
         s.command("nav", station="place", planner="astar")
 
-        self.assertEqual(s.mode, "retreat")
-        self.assertAlmostEqual(s.retreat_goal[0], DOCK[0] - 0.30, places=3)
+        self.assertEqual(s.mode, "astar")
+        np.testing.assert_allclose(s.data.qpos[:2], DOCK)
         self.assertAlmostEqual(s.goal[0], -2.10, places=3)
         self.assertAlmostEqual(s.goal[1], 0.15, places=3)
-        s.data.qpos[:2] = s.data.ctrl[:2] = s.retreat_goal
-        with patch.object(s, "_start_astar") as start_astar:
-            s._navigate()
-        self.assertTrue(s.pick_retreat_done)
-        self.assertEqual(s.mode, "retreat")
-        start_astar.assert_called_once_with(None)
 
-    def test_s0_retreat_finds_a_safe_reverse_segment_in_every_scene(self):
+    def test_s0_arm_recovery_blends_with_early_place_navigation(self):
         from rl.grasp.skill import Target
 
         target = Target("orange", "cylinder")
-        model = build_model(grasp=True, grasp_target=target)
-        for scene_id in range(1, 21):
-            with self.subTest(scene_id=scene_id):
-                s = Session(model, scene_id=scene_id, servo=Mock())
-                s.servo.target = target
-                s.task.held = s.task.lifted = True
-                s.data.qpos[:2] = s.data.ctrl[:2] = DOCK
-                s.data.joint("object_pose").qpos[:3] = [2.72, 0, 0.72]
-                mujoco.mj_forward(model, s.data)
-                s.command("nav", station="place", planner="astar")
-                self.assertEqual(s.mode, "retreat")
-                self.assertGreaterEqual(DOCK[0] - s.retreat_goal[0], 0.20)
-                self.assertGreaterEqual(
-                    clearance(*s.retreat_goal, s.obstacles), CLEARANCE + 0.02
-                )
+        s = Session(build_model(grasp=True, grasp_target=target), servo=Mock())
+        s.servo.target = target
+        s.servo.cancel.reset_mock()
+        home = s.model.key("home").ctrl[3:9]
+        s.data.qpos[3:9] = s.data.ctrl[3:9] = home + 0.2
+        s.data.joint("object_pose").qpos[:3] = [0, 0, 2]
+        s.data.ctrl[9:11] = [0.012, 0.012]
+        s.task.held = s.task.lifted = True
+        s.task.update = Mock()
+        mujoco.mj_forward(s.model, s.data)
+
+        s._schedule_arm_recovery_after_grasp()
+        self.assertEqual(s.mode, "manual")
+        self.assertTrue(s.arm_recovery_pending)
+        np.testing.assert_allclose(s.data.ctrl[3:9], home + 0.2, atol=1e-9)
+        np.testing.assert_allclose(s.data.ctrl[9:11], [0.012, 0.012], atol=1e-9)
+        s.servo.cancel.assert_called_once_with()
+
+        s.mode = "astar"
+        s.station = "place"
+        s.carrying = True
+        s.astar = Mock()
+        s.astar.step.return_value = None
+        s._navigate()
+        self.assertTrue(s.arm_recovering)
+        self.assertFalse(s.arm_recovery_pending)
+        np.testing.assert_allclose(s.data.ctrl[3:9], home + 0.2, atol=1e-9)
+
+        s.data.time = s.arm_recovery_started + s.arm_recovery_duration / 2
+        s._step_arm_recovery()
+        np.testing.assert_allclose(s.data.ctrl[3:9], home + 0.1, atol=1e-9)
+        np.testing.assert_allclose(s.data.ctrl[9:11], [0.012, 0.012], atol=1e-9)
+
+        s.data.time = s.arm_recovery_started + s.arm_recovery_duration
+        s._step_arm_recovery()
+        self.assertFalse(s.arm_recovering)
+        np.testing.assert_allclose(s.data.ctrl[3:9], home, atol=1e-9)
+        np.testing.assert_allclose(s.data.ctrl[9:11], [0.012, 0.012], atol=1e-9)
 
     def test_recording_holds_initial_pose_during_preview(self):
         rec = Recording(self.model)

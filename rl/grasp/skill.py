@@ -6,10 +6,10 @@ COLORS = {"orange": (0.97, 0.26, 0.055), "blue": (0.09, 0.41, 0.95), "green": (0
 SHAPES = ("cylinder", "box")
 WIDTH, HEIGHT = 128, 96
 PERIOD = 0.10
-# Ordered RGB views. Poses live in the renderer, never in the policy.
-VIEWS = ("overhead", "front")
+# These are the robot's live cameras, in input-channel order.
+VIEWS = ("front_rgb", "wrist_rgb")
 CONTRACT = {
-    "version": "rgb-servo-v1",
+    "version": "rgb-servo-chassis-wrist-v2",
     "colors": list(COLORS),
     "shapes": list(SHAPES),
     "rgb": [list(VIEWS), HEIGHT, WIDTH, 3],
