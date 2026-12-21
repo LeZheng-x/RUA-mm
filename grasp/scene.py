@@ -252,7 +252,7 @@ def scene_info(scene_id=1):
     }
 
 
-def add_scene(spec, grasp_shapes=(), grasp_target=None):
+def add_scene(spec, grasp_shapes=(), grasp_target=None, grasp_seed=0):
     world = spec.worldbody
     spec.option.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
     spec.option.impratio = 20
@@ -352,11 +352,32 @@ def add_scene(spec, grasp_shapes=(), grasp_target=None):
             for i, shape in enumerate(grasp_shapes)
         ]
     if grasp_target is not None:
-        from rl.grasp.skill import COLORS
+        from rl.grasp.skill import COLORS, SHAPES
 
-        obj = _payload(world, grasp_target.shape, OBJECT)
-        spec.geom("target").rgba[:3] = COLORS[grasp_target.color]
-        return [obj]
+        colors = tuple(COLORS)
+        color_index = colors.index(grasp_target.color)
+        shape_index = SHAPES.index(grasp_target.shape)
+        rng = np.random.default_rng(grasp_seed + 17 * color_index + shape_index)
+        other_color = rng.choice([color for color in colors if color != grasp_target.color])
+        other_shape = next(shape for shape in SHAPES if shape != grasp_target.shape)
+        objects = [
+            (grasp_target.shape, grasp_target.color),
+            (other_shape, grasp_target.color),
+            (grasp_target.shape, other_color),
+        ]
+        x = rng.uniform(2.675, 2.735, len(objects))
+        y = rng.permutation([-0.155, 0.0, 0.155]) + rng.uniform(-0.012, 0.012, len(objects))
+        slots = rng.permutation(len(objects))
+        return [
+            _payload(
+                world,
+                shape,
+                (x[slots[i]], y[slots[i]], OBJECT[2]),
+                None if i == 0 else i - 1,
+                color,
+            )
+            for i, (shape, color) in enumerate(objects)
+        ]
     obj = _payload(world, "cylinder", OBJECT)
     for z in (-0.056, 0.056):
         obj.add_geom(
@@ -372,7 +393,9 @@ def add_scene(spec, grasp_shapes=(), grasp_target=None):
     return [obj]
 
 
-def _payload(world, shape, pos, index=None):
+def _payload(world, shape, pos, index=None, color="orange"):
+    from rl.grasp.skill import COLORS
+
     kind, size = {"cylinder": (CYLINDER, [0.03, 0.08, 0]), "box": (BOX, [0.03, 0.03, 0.08])}[shape]
     obj = world.add_body(name=shape if index is None else f"payload{index}", pos=pos)
     obj.add_freejoint(name="object_pose" if index is None else f"pose{index}")
@@ -381,7 +404,7 @@ def _payload(world, shape, pos, index=None):
         type=kind,
         size=size,
         mass=0.075,
-        rgba=[0.97, 0.26, 0.055, 1],
+        rgba=[*COLORS[color], 1],
         friction=[1.5, 0.005, 0.001],
         condim=4,
         conaffinity=3,

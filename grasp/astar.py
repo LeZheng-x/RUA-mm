@@ -148,7 +148,7 @@ def safe_route(poses, obstacles):
 class AStar:
     """Track smooth poses or follow the original polyline if rounding is unsafe."""
 
-    def __init__(self, data, goal, station, boxes=BOXES, dt=0.02):
+    def __init__(self, data, goal, station, boxes=BOXES, dt=0.02, final_yaw=None):
         # Leave room for the gripper to sweep around corners. Tables must remain
         # reachable from the two docks, where the raised tool passes above them.
         reach = dist(data.body("gripper").xpos[:2], data.qpos[:2]) + 0.09
@@ -159,7 +159,7 @@ class AStar:
         if not self.path:
             obstacles = boxes + TABLES
             self.path = plan(data.qpos[:2], goal, obstacles)
-        self.yaw = heading(goal, station)
+        self.yaw = heading(goal, station) if final_yaw is None else final_yaw
         self.deadline = data.time + 45
         self.index = 0
         self.samples = None

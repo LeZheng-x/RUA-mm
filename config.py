@@ -7,7 +7,7 @@
 # "deepseek"         deepseek-flash    DeepSeek 官方直连
 # "deepseek_relay"   deepseek-flash    中转站
 # 各服务的地址、模型名和密钥保存在 grasp_agent/local_config.py。
-ACTIVE_PROFILE = "gpt"
+ACTIVE_PROFILE = "deepseek"
 
 # --agent_auto 抓取方式。
 # "direct" 由大模型逐步控制对准、夹紧和搬运。
@@ -15,7 +15,8 @@ ACTIVE_PROFILE = "gpt"
 AGENT_GRASP_MODE = "s0"
 
 # 以下配置仅用于 S0。None 自动选择 runs/grasp/ 下最新的 servo.pt，
-# 也可以填写相对于仓库根目录的权重路径。目标同时决定抓取桌上的物体和任务要求。
+# 也可以填写相对于仓库根目录的权重路径。目标决定抓取对象，桌面另有同色异形和同形异色干扰物。
+# 初始目标位置由 SCENE_ID 和目标 token 决定。
 S0_CHECKPOINT = None
 S0_TARGET = {"color": "orange", "shape": "cylinder"}  # orange / blue / green，cylinder / box
 S0_TIMEOUT = 8.0  # 单次抓取上限，单位为仿真秒

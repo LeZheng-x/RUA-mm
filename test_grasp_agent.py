@@ -194,13 +194,17 @@ class AgentTest(unittest.TestCase):
 
     def test_s0_release_needs_centering_after_transport(self):
         state = dict(frame(3, "Place"), grasp_mode="s0", held=True, lifted=True,
-                     gap_cm=5.9, release_aligned=False)
+                     gap_cm=5.9, release_aligned=False,
+                     target={"color": "orange", "shape": "cylinder"})
         actions = relay.available(state)
         self.assertNotIn("open", actions)
         self.assertNotIn("widen", actions)
         self.assertIn("forward", actions)
         state["release_aligned"] = True
         self.assertIn("open", relay.available(state))
+        prompt = relay.system_prompt(state)
+        self.assertIn("到达放置停靠点后", prompt)
+        self.assertIn("直接完全张开夹爪", prompt)
         state.update(grasp_mode="direct", release_aligned=False)
         self.assertIn("open", relay.available(state))
 

@@ -73,8 +73,9 @@ def system_prompt(state):
 先用 {{"action":"nav_pick","fine":false}} 到达抓取停靠点。grasp_ready 时调用 S0，
 仅返回 {{"action":"grasp","target":{json.dumps(state["target"])}}}，目标只含颜色和形状。
 S0 根据实时画面完成对准、闭合和稳定抬起。夹稳后你负责搬运和放置。
-用 {{"action":"nav_place","fine":false}} 前往放置停靠点。保持夹持，根据腕部画面、俯视图和提示调整，
-让物体对准篮口中央。release_aligned 为 false 时用底盘或末端移动对准，为 true 后完全张开夹爪。
+用 {{"action":"nav_place","fine":false}} 前往放置停靠点。导航会先倒车离开抓取桌，再在安全区域转向。
+到达放置停靠点后，若 release_aligned 为 true，直接完全张开夹爪，不再移动。
+若 release_aligned 为 false，根据腕部画面、俯视图和提示用底盘或末端移动对准篮口，再张开夹爪。
 物体高 16 cm，宽 6 cm。
 除 grasp 外动作均只含 action 和布尔 fine。fine=false 时底盘每步 10 cm 或 10°，末端 2 cm 或 5°，
 夹爪增量 1 cm。fine=true 时依次为 2 cm 或 2°、5 mm 或 1°、2 mm。导航、完全张开和合拢用 false。"""

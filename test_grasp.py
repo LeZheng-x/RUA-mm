@@ -156,6 +156,101 @@ class GraspTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "接管"):
             s.command(**cmd, preview_id=preview)
 
+    def test_s0_inference_scene_has_matching_target_and_hard_negatives(self):
+        import mujoco
+
+        from rl.grasp.skill import COLORS, SHAPES, TARGETS
+
+        for target in TARGETS:
+            with self.subTest(target=target):
+                model = build_model(grasp=True, grasp_target=target, grasp_seed=18)
+                geom_types = {
+                    "cylinder": mujoco.mjtGeom.mjGEOM_CYLINDER,
+                    "box": mujoco.mjtGeom.mjGEOM_BOX,
+                }
+                target_geom = model.geom("target")
+                self.assertEqual(target_geom.type, geom_types[target.shape])
+                np.testing.assert_allclose(
+                    model.geom_rgba[target_geom.id, :3], COLORS[target.color]
+                )
+                other_shape = next(shape for shape in SHAPES if shape != target.shape)
+                distractor_shapes = [
+                    "box" if model.geom(f"item{i}").type == mujoco.mjtGeom.mjGEOM_BOX else "cylinder"
+                    for i in range(2)
+                ]
+                self.assertEqual(distractor_shapes, [other_shape, target.shape])
+                np.testing.assert_allclose(
+                    model.geom_rgba[model.geom("item0").id, :3], COLORS[target.color]
+                )
+                self.assertFalse(
+                    np.allclose(
+                        model.geom_rgba[model.geom("item1").id, :3], COLORS[target.color]
+                    )
+                )
+                target_body = int(model.geom_bodyid[target_geom.id])
+                target_position = model.body(target_body).pos
+                distractor_positions = [model.body(f"payload{i}").pos for i in range(2)]
+                positions = [target_position, *distractor_positions]
+                self.assertEqual(len({tuple(np.round(pos, 4)) for pos in positions}), 3)
+                self.assertGreaterEqual(target_position[1], -0.18)
+                self.assertLessEqual(target_position[1], 0.18)
+
+    def test_s0_release_alignment_uses_basket_footprint(self):
+        s = self.session
+        s.servo = Mock()
+        s.task.held = s.task.lifted = True
+        qpos = s.data.joint("object_pose").qpos
+        qpos[:3] = [BASKET[0] + 0.15, BASKET[1], BASKET[2] + 0.3]
+        mujoco.mj_forward(self.model, s.data)
+        self.assertTrue(s.release_aligned)
+        qpos[1] = BASKET[1] + 0.18
+        mujoco.mj_forward(self.model, s.data)
+        self.assertFalse(s.release_aligned)
+
+    def test_s0_place_route_reverses_before_turning_and_offsets_dock(self):
+        from rl.grasp.skill import Target
+
+        model = build_model(grasp=True, grasp_target=Target("orange", "cylinder"))
+        s = Session(model, scene_id=18, servo=Mock())
+        s.servo.target = Target("orange", "cylinder")
+        s.task.held = s.task.lifted = True
+        s.data.qpos[:2] = s.data.ctrl[:2] = DOCK
+        s.data.joint("object_pose").qpos[:3] = [2.72, 0.15, 0.72]
+        mujoco.mj_forward(model, s.data)
+
+        s.command("nav", station="place", planner="astar")
+
+        self.assertEqual(s.mode, "retreat")
+        self.assertAlmostEqual(s.retreat_goal[0], DOCK[0] - 0.30, places=3)
+        self.assertAlmostEqual(s.goal[0], -2.10, places=3)
+        self.assertAlmostEqual(s.goal[1], 0.15, places=3)
+        s.data.qpos[:2] = s.data.ctrl[:2] = s.retreat_goal
+        with patch.object(s, "_start_astar") as start_astar:
+            s._navigate()
+        self.assertTrue(s.pick_retreat_done)
+        self.assertEqual(s.mode, "retreat")
+        start_astar.assert_called_once_with(None)
+
+    def test_s0_retreat_finds_a_safe_reverse_segment_in_every_scene(self):
+        from rl.grasp.skill import Target
+
+        target = Target("orange", "cylinder")
+        model = build_model(grasp=True, grasp_target=target)
+        for scene_id in range(1, 21):
+            with self.subTest(scene_id=scene_id):
+                s = Session(model, scene_id=scene_id, servo=Mock())
+                s.servo.target = target
+                s.task.held = s.task.lifted = True
+                s.data.qpos[:2] = s.data.ctrl[:2] = DOCK
+                s.data.joint("object_pose").qpos[:3] = [2.72, 0, 0.72]
+                mujoco.mj_forward(model, s.data)
+                s.command("nav", station="place", planner="astar")
+                self.assertEqual(s.mode, "retreat")
+                self.assertGreaterEqual(DOCK[0] - s.retreat_goal[0], 0.20)
+                self.assertGreaterEqual(
+                    clearance(*s.retreat_goal, s.obstacles), CLEARANCE + 0.02
+                )
+
     def test_recording_holds_initial_pose_during_preview(self):
         rec = Recording(self.model)
         rec.frames = queue.SimpleQueue()

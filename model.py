@@ -95,7 +95,7 @@ def robot_spec(*, training=False) -> mujoco.MjSpec:
 
 def build_model(
     *, training: bool = False, field: bool = False, grasp: bool = False, grasp_shapes=(),
-    grasp_target=None,
+    grasp_target=None, grasp_seed=0,
 ) -> mujoco.MjModel:
     if (grasp_shapes or grasp_target) and not grasp:
         raise ValueError("grasp objects require the grasp scene")
@@ -155,7 +155,7 @@ def build_model(
     if grasp:
         from grasp.scene import DOCK, START, add_scene
 
-        objects = add_scene(spec, grasp_shapes, grasp_target)
+        objects = add_scene(spec, grasp_shapes, grasp_target, grasp_seed)
         home[:2] = DOCK if grasp_shapes else START
         poses = [v for obj in objects for v in (*obj.pos, 1, 0, 0, 0)]
         spec.add_key(name="home", qpos=[*home, *poses], ctrl=home)

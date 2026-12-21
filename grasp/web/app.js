@@ -198,8 +198,11 @@ function updateNav(s) {
     "夹起" + label + "，放入蓝色篮子。点击地图空地可自选停靠点。";
   if (busy) hint = s.mode === "astar" ? "沿虚线执行 A* 路线，按空格可停止。" :
     s.mode === "s0" ? "S0 正在根据实时相机画面对准并夹起" + label + "。" :
+    s.mode === "retreat" ? "保持夹持，倒车离开抓取桌后再转向。" :
+    s.mode === "turn" && s.grasp_mode === "s0" ? "已退到安全区域，正在转向放置路线。" :
     "按空格停止，或点击任一动作接管。";
   else if (s.grasp_mode === "s0" && s.grasp_ready) hint = "S2 已到达抓取停靠点。切换到 S0 闭环抓取界面启动抓取。";
+  else if (s.grasp_mode === "s0" && s.release_aligned && s.mode === "manual") hint = "目标已在篮口安全范围内，可直接张开夹爪。";
   else if (s.phase === "lift") hint = "已夹住" + label + "。抬高，让物体底部高过篮沿。";
   else if (s.phase === "carry") {
     const [x,y,z] = scene.basket.floor;
@@ -315,6 +318,8 @@ function update(s) {
   $("s0Message").textContent = s.success ? "任务成功，" + (s.target_label || "目标物体") + "已放稳。" :
     s.mode === "s0" ? "S0 正在根据实时 RGB 画面输出连续末端动作。" :
     s.grasp_ready ? "S2 已完成导航，S0 现在可以接管桌前抓取。" :
+    s.grasp_mode === "s0" && s.release_aligned && s.station === "place" && s.mode === "manual"
+      ? "已到放置停靠点，目标位于篮口安全范围内，可直接张开夹爪。" :
     s.lifted ? "S0 已交还控制权。S2 负责导航搬运，并根据相机画面完成放置。" :
     s.grasp_mode === "s0" ? "S2 负责导航与放置，S0 根据两路 RGB 画面完成桌前对准、夹持和抬升。" :
     "当前会话运行逐步控制模式。启用 S0 请在 config.py 中切换 AGENT_GRASP_MODE。";

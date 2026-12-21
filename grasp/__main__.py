@@ -283,7 +283,7 @@ def main():
     path = args.checkpoint or max(
         ROOT.glob("runs/navigation/*/latest.pt"), key=lambda p: p.stat().st_mtime_ns, default=None
     )
-    model = build_model(grasp=True, grasp_target=target)
+    model = build_model(grasp=True, grasp_target=target, grasp_seed=scene_id)
     servo_context = nullcontext()
     if target:
         from grasp.servo import load_servo

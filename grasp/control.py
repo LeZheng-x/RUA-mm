@@ -10,11 +10,12 @@ import numpy as np
 
 from controls import Teleop
 from grasp.astar import AStar, clearance, heading, turn_delta, valid_goal
-from grasp.scene import BASKET, CLEARANCE, DOCKS, TABLES, layout_boxes, set_layout
+from grasp.scene import BASKET, CLEARANCE, DOCKS, INNER, TABLES, layout_boxes, set_layout
 from grasp.task import PickPlace
 from rl.grasp.skill import Target
 
 DT = 0.02
+PICK_RETREAT = 0.45
 # Each entry is the key and the time at keyboard speed for one standard delta.
 MOTIONS = {
     "forward": (glfw.KEY_UP, 0.10 / 0.45),
@@ -65,6 +66,9 @@ class Session:
         self.agent_preview = None
         self.quiet_ticks = 0
         self.release_until = 0
+        self.pick_retreat_done = False
+        self.place_yaw = None
+        self.retreat_goal = None
 
     def stop(self, message):
         if self.mode == "s0":
@@ -98,11 +102,63 @@ class Session:
 
     @property
     def release_aligned(self):
-        # Leave room for the payload to tip and bounce on release.
-        return bool(
-            self.servo and self.task.held and self.task.lifted
-            and dist(self.data.geom(self.task.target).xpos[:2], BASKET[:2]) <= 0.04
-        )
+        if not (self.servo and self.task.held and self.task.lifted):
+            return False
+        obj = self.data.geom(self.task.target)
+        rotation = obj.xmat.reshape(3, 3)
+        if self.task.box:
+            extent = abs(rotation) @ self.task.size
+        else:
+            axis = rotation[:, 2]
+            extent = (
+                self.task.size[1] * abs(axis)
+                + self.task.size[0] * np.sqrt(np.maximum(0, 1 - axis**2))
+            )
+        margin = np.array(INNER) / 2 - 0.01
+        return bool(np.all(abs(obj.xpos[:2] - BASKET[:2]) + extent[:2] <= margin))
+
+    def _place_goal(self):
+        # Keep the base at the safe dock line and offset it laterally so the
+        # carried object sits over the basket after the return turn.
+        object_offset = self.data.geom(self.task.target).xpos[:2] - self.data.qpos[:2]
+        return (DOCKS["place"][0], BASKET[1] + float(object_offset[1]))
+
+    def _start_pick_retreat(self):
+        yaw = self.data.qpos[2]
+        direction = np.array([np.cos(yaw), np.sin(yaw)])
+        start = self.data.qpos[:2].copy()
+        distance = PICK_RETREAT
+        goal = None
+        while distance >= 0.20:
+            candidate = start - distance * direction
+            samples = np.linspace(start, candidate, max(2, int(distance / 0.025) + 1))
+            if all(
+                valid_goal(*point, self.obstacles)
+                and clearance(*point, self.obstacles) >= CLEARANCE + 0.02
+                for point in samples[1:]
+            ):
+                goal = candidate
+                break
+            distance -= 0.025
+        if goal is None:
+            self._fail("抓取桌后方没有足够的倒车空间")
+            return
+        self.retreat_goal = goal
+        self.retreat_yaw = self.data.ctrl[2]
+        self.mode = "retreat"
+        self.message = "保持夹持，倒车离开抓取桌后转向"
+
+    def _continue_after_retreat(self):
+        self.pick_retreat_done = True
+        if self.requested == "astar" or self.nav is None:
+            self._start_astar(None if self.requested == "astar" else "无模型权重")
+        elif self.place_yaw is not None:
+            self.mode = "turn"
+            self.message = "已退至安全区域，保持夹持转向"
+            self.bearing = self.place_yaw
+            self.turn_end = self.data.time + 5
+        else:
+            self._start_nav()
 
     def _check_grasp(self, action, target, fine, station, expected_id):
         if action == "grasp":
@@ -154,6 +210,8 @@ class Session:
             self.servo.start(Target.parse(target))
             self.mode = "s0"
             self.message = f"S0 抓取{self.servo.target.label}"
+            self.place_yaw = turn_delta(self.data.qpos[2] + np.pi, self.data.qpos[2])
+            self.pick_retreat_done = False
             self.count += 1
         else:
             self._command(action, fine, point, station, planner, scene_id)
@@ -192,8 +250,13 @@ class Session:
                 )
             if station not in DOCKS:
                 raise ValueError("未知停靠点")
+            use_place_dock = point is None and station == "place"
             if point is None:
-                point = DOCKS[station]
+                point = (
+                    self._place_goal()
+                    if use_place_dock and self.servo and self.task.held
+                    else DOCKS[station]
+                )
             if len(point) != 2 or not valid_goal(*point, self.obstacles):
                 raise ValueError("请在远离障碍物和桌面的空地选点")
             if self.task.held and not self.task.lifted:
@@ -206,6 +269,15 @@ class Session:
             self.goal = point
             self.fallback_reason = None
             self.astar = None
+            if (
+                self.servo and self.carrying and station == "place"
+                and not self.pick_retreat_done
+            ):
+                self._start_pick_retreat()
+                if self.mode == "manual":
+                    raise ValueError(self.message)
+                self.count += 1
+                return
             if planner == "astar" or self.nav is None:
                 self._start_astar(None if planner == "astar" else "无模型权重")
                 if self.mode == "manual":
@@ -215,10 +287,10 @@ class Session:
             self.planner = "nav"
             dx, dy = np.subtract(point, self.data.qpos[:2])
             if self.carrying and np.hypot(dx, dy) > 0.1:
-                # Turn in place before driving away from the edge of the pick table.
+                # S0 carrying routes retreat before turning around the pick table.
                 self.mode = "turn"
                 self.message = "保持夹持，原地转向"
-                self.bearing = atan2(dy, dx)
+                self.bearing = self.place_yaw if self.place_yaw is not None else atan2(dy, dx)
                 self.turn_end = self.data.time + 5
             else:
                 self._start_nav()
@@ -273,7 +345,14 @@ class Session:
         self.stop("正在规划")
         self.fallback_reason = reason
         self.planner = "astar"
-        self.astar = AStar(self.data, self.goal, self.station, self.boxes, DT)
+        final_yaw = (
+            self.place_yaw
+            if self.servo and self.carrying and self.station == "place" and self.place_yaw is not None
+            else None
+        )
+        self.astar = AStar(
+            self.data, self.goal, self.station, self.boxes, DT, final_yaw=final_yaw
+        )
         if not self.astar.path:
             self._fail("A* 未找到安全路线，请调整位置或目标")
             return
@@ -325,6 +404,17 @@ class Session:
                 self._start_nav()
             elif d.time > self.turn_end:
                 self._start_astar("转向超时")
+            return
+        if self.mode == "retreat":
+            d = self.data
+            delta = self.retreat_goal - d.ctrl[:2]
+            distance = np.linalg.norm(delta)
+            d.ctrl[2] = self.retreat_yaw
+            if distance <= 0.005 and dist(d.qpos[:2], self.retreat_goal) <= 0.015:
+                d.ctrl[:2] = self.retreat_goal
+                self._continue_after_retreat()
+            elif distance > 1e-8:
+                d.ctrl[:2] += delta / distance * min(0.25 * DT, distance)
             return
         if self.mode in ("nav", "astar"):
             result = self._policy_step() if self.mode == "nav" else self.astar.step(self.data, DT)
