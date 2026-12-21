@@ -15,8 +15,8 @@ ACTIVE_PROFILE = "kimi"
 AGENT_GRASP_MODE = "s0"
 
 # 以下配置仅用于 S0。S0_CHECKPOINT 必须填写权重路径，相对路径从仓库根目录解析。
-# 目标决定抓取对象，桌面另有同色异形和同形异色干扰物。
-# 初始目标位置由 SCENE_ID 和目标 token 决定。
+# S0_TARGET 决定场景中唯一异色的分拣目标；另两个干扰物共享另一种颜色并覆盖两种形状，与 S0 训练分布一致。
+# 初始物体位置由 SCENE_ID 和目标 token 决定；大模型到达桌前后自行看图识别异色目标并组合颜色与形状。
 S0_CHECKPOINT = "runs/grasp/20261221-203109-575130/servo.pt"
 S0_TARGET = {"color": "orange", "shape": "cylinder"}  # orange / blue / green，cylinder / box
 S0_TIMEOUT = 8.0  # 单次抓取上限，单位为仿真秒

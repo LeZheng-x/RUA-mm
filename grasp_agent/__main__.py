@@ -13,6 +13,7 @@ from pathlib import Path
 from time import monotonic
 
 import config
+from rl.grasp.skill import Target
 
 from . import relay
 from .stats import RunStats
@@ -42,9 +43,11 @@ def summary(frame):
     if frame.get("grasp_mode") == "s0":
         for key in (
             "grasp_mode", "grasp_ready", "release_aligned", "arm_recovery_pending",
-            "arm_recovering", "target",
+            "arm_recovering",
         ):
             state[key] = frame[key]
+        if frame.get("target") is not None:
+            state["target"] = frame["target"]
     return state
 
 
@@ -209,7 +212,7 @@ def run_steps(console, decide, planner, limit, stats):
             (images / f"{step:04}.png").write_bytes(base64.b64decode(observation["image"]))
         cmd = relay.command(decision, planner, frame["command_id"])
         label = (
-            f"S0 抓取{frame['target_label']}" if decision["action"] == "grasp"
+            f"S0 抓取{Target.parse(decision['target']).label}" if decision["action"] == "grasp"
             else relay.ACTIONS[decision["action"]][1]
         )
         print(f"#{step} {label} {'微调' if decision.get('fine') else ''} …", flush=True)

@@ -360,10 +360,12 @@ def add_scene(spec, grasp_shapes=(), grasp_target=None, grasp_seed=0):
         rng = np.random.default_rng(grasp_seed + 17 * color_index + shape_index)
         other_color = rng.choice([color for color in colors if color != grasp_target.color])
         other_shape = next(shape for shape in SHAPES if shape != grasp_target.shape)
+        # Match S0's training distribution: {(a, repeated), (a, other), (b, repeated)},
+        # with target being the unique-color object (b, repeated) to sort out.
         objects = [
             (grasp_target.shape, grasp_target.color),
-            (other_shape, grasp_target.color),
             (grasp_target.shape, other_color),
+            (other_shape, other_color),
         ]
         x = rng.uniform(2.675, 2.735, len(objects))
         y = rng.permutation([-0.155, 0.0, 0.155]) + rng.uniform(-0.012, 0.012, len(objects))

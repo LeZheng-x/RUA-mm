@@ -13,7 +13,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import config
-from rl.grasp.skill import Target
+from rl.grasp.skill import COLORS, SHAPES, Target
 
 from .stats import usage
 
@@ -67,11 +67,23 @@ fine=true 时依次为 2 cm 或 2°、5 mm 或 1°、2 mm。导航、完全张�
 def system_prompt(state):
     if state.get("grasp_mode") != "s0":
         return PROMPT
-    label = Target.parse(state["target"]).label
-    return f"""你操控 GeoPT 仿真机器人，把抓取桌上的{label}放进蓝篮。
+    colors = "、".join(
+        f"{k}（{v}）"
+        for k, v in (("orange", "橙色"), ("blue", "蓝色"), ("green", "绿色"))
+        if k in COLORS
+    )
+    shapes = "、".join(
+        f"{k}（{v}）"
+        for k, v in (("cylinder", "圆柱体"), ("box", "长方体"))
+        if k in SHAPES
+    )
+    return f"""你操控 GeoPT 仿真机器人完成桌面分拣入篮任务。
+抓取桌上有三个物体，其中两个物体颜色相同，一个物体颜色不同。你的任务是分拣出颜色不同的那个物体，并放入蓝色篮子。
 每轮根据停稳后的截图、状态和历史，只返回 actions 中的一个动作 JSON。不要解释或输出坐标。
-先用 {{"action":"nav_pick","fine":false}} 到达抓取停靠点。grasp_ready 时调用 S0，
-仅返回 {{"action":"grasp","target":{json.dumps(state["target"])}}}，目标只含颜色和形状。
+先用 {{"action":"nav_pick","fine":false}} 到达抓取停靠点。
+grasp_ready 为 true 时，观察底盘前视和腕部相机画面，找出三个物体中颜色唯一不同的物体，自行判断其颜色与形状并调用 S0，
+仅返回 {{"action":"grasp","target":{{"color":"<颜色>","shape":"<形状>"}}}}，target 只含 color 和 shape。
+S0 仅支持训练词表内的组合：color 可选 {colors}；shape 可选 {shapes}。不要编造词表以外的颜色或形状。
 S0 根据底盘前视和腕部实时画面完成对准、闭合和稳定抬起，随后底盘自动稍微后退避开桌面物体并保持夹爪。
 随后立即用 {{"action":"nav_place","fine":false}} 前往放置停靠点。机械臂会在导航开始后的前 2.4 秒平滑收回默认角度，夹爪全程保持。
 恢复期间只选择放置导航，不要发其他原子动作。底盘从后退后的安全位置直接转向并导航。
@@ -85,8 +97,13 @@ S0 根据底盘前视和腕部实时画面完成对准、闭合和稳定抬起�
 def available(state):
     if state.get("grasp_mode") == "s0" and not state["lifted"]:
         if state["grasp_ready"]:
-            target = Target.parse(state["target"])
-            return {"grasp": {"description": "调用 S0 抓取" + target.label, "target": vars(target)}}
+            return {
+                "grasp": {
+                    "description": "根据画面识别颜色唯一不同的物体，自行组合 color 和 shape 调用 S0 抓取",
+                    "colors": list(COLORS),
+                    "shapes": list(SHAPES),
+                }
+            }
         return {"nav_pick": ACTIONS["nav_pick"][1]}
     if state.get("grasp_mode") == "s0" and (
         state.get("arm_recovery_pending") or state.get("arm_recovering")
@@ -116,8 +133,7 @@ def validate(decision, actions):
     if isinstance(decision, dict) and decision.get("action") == "grasp":
         if "grasp" not in actions or set(decision) != {"action", "target"}:
             raise ValueError("S0 未就绪，或抓取指令包含多余字段")
-        if Target.parse(decision["target"]) != Target.parse(actions["grasp"]["target"]):
-            raise ValueError("S0 抓取目标与任务不一致")
+        Target.parse(decision["target"])
         return decision
     if not isinstance(decision, dict) or set(decision) != {"action", "fine"}:
         raise ValueError("模型必须返回 action 和 fine 两个字段")
@@ -302,7 +318,10 @@ def decide(observation, calls=None, *, on_prompt=None):
             raise ValueError("MOONSHOT_REASONING_EFFORT 请选择 low、high 或 max")
         body["reasoning_effort"] = effort
     if "grasp" in actions:
-        correction = '只返回一个 JSON，包含 "action":"grasp" 和 actions.grasp.target 指定的 "target"。'
+        correction = (
+            '只返回一个 JSON，包含 "action":"grasp" 和 "target":{"color":...,"shape":...}，'
+            f'color 只能是 {"/".join(COLORS)}，shape 只能是 {"/".join(SHAPES)}。'
+        )
     else:
         correction = '只返回一个可执行动作的 JSON，含 action 和布尔 fine。'
     if model == "MiniCPM-V-4.7-1B":

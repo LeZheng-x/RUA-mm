@@ -177,9 +177,10 @@ function updateNav(s) {
   $("go").disabled = busy;
   $("s0Start").disabled = s.grasp_mode !== "s0" || !s.grasp_ready || busy;
   $("s0Start").textContent = s.mode === "s0" ? "S0 抓取执行中…" :
-    s.grasp_ready ? "调用 S0 抓取" + s.target_label : "等待到达抓取停靠点";
+    s.grasp_ready ? "调用 S0 抓取" + (s.target ? s.target_label : "异色物体") : "等待到达抓取停靠点";
   $("s0Unavailable").hidden = s.grasp_mode === "s0";
-  $("s0TargetLabel").textContent = s.target_label || "橙色圆柱";
+  $("s0TargetLabel").textContent = s.target ? s.target_label :
+    (s.grasp_mode === "s0" ? "异色物体（VLM 自动识别）" : "橙色圆柱");
   $("path").setAttribute("points",s.path?.length ? [s.base,...s.path].map(([x,y]) => [100*x,-100*y].join(",")).join(" ") : "");
   $("go").textContent = busy
     ? s.mode === "s0" ? "S0 抓取执行中…" : "导航执行中…"
@@ -295,10 +296,12 @@ function update(s) {
   place("base",s.base);
   place("object",s.object.slice(0,2));
   place("tip",s.tip.slice(0,2));
-  const targetName = s.target?.shape === "box" ? "长方体" : "圆柱";
+  const hideTarget = s.grasp_mode === "s0" && !s.target;
+  const marker = $("object");
+  marker.style.display = hideTarget ? "none" : "";
+  const targetName = hideTarget ? "目标" : (s.target?.shape === "box" ? "长方体" : "圆柱");
   const color = {orange:"#e66920", blue:"#176ccc", green:"#22a35a"}[s.target?.color] || "#e66920";
   $("targetLegend").textContent = targetName;
-  const marker = $("object");
   if (s.target?.shape === "box") {
     marker.innerHTML = '<rect x="-10" y="-10" width="20" height="20" rx="3" fill="' + color + '" stroke="white" stroke-width="3"/>';
   } else {

@@ -53,6 +53,7 @@ class Servo:
         self.renderer = renderer
         self.views = cameras()
         self.target = target
+        self.goal = target
         self.timeout = timeout
         self.act = None
 
@@ -72,6 +73,7 @@ class Servo:
         )
 
     def start(self, goal):
+        self.goal = goal
         self.act = self.policy.start(goal)
         self.ticks = self.stable = 0
 
@@ -82,9 +84,9 @@ class Servo:
         if self.ticks % round(PERIOD / DT) == 0:
             # Keep distant navigation obstacles outside the tabletop cameras' range.
             rgb = rgb_pair(self.renderer, data, self.views, far=1.5)
-            self.action = np.asarray(self.act(rgb, self.target))
+            self.action = np.asarray(self.act(rgb, self.goal))
             if self.ticks == 0 and resting(self.action):
-                raise ValueError("S0 未确认目标，保持原位")
+                raise ValueError(f"S0 未确认目标 {self.goal.label}，保持原位")
         servo_tick(arm, data, self.action)
         self.ticks += 1
 

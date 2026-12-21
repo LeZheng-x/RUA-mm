@@ -150,14 +150,19 @@ class GraspTest(unittest.TestCase):
         s.servo.target = Target("orange", "cylinder")
         s.servo.docked.return_value = True
         s.servo.complete.return_value = False
-        goal = {"color": "orange", "shape": "cylinder"}
+        self.assertIsNone(s.state()["target"])
+        self.assertEqual(s.state()["target_label"], "颜色不同的物体")
+        # Any valid S0 (color, shape) chosen by the VLM is accepted and forwarded.
+        goal = {"color": "blue", "shape": "box"}
         cmd = dict(action="grasp", target=goal, expected_id=s.command_id)
         preview = s.preview(**cmd)
         self.assertEqual(s.count, 0)
         accepted = s.command(**cmd, preview_id=preview)
         self.assertEqual((s.mode, s.count), ("s0", 1))
         self.assertNotEqual(accepted, cmd["expected_id"])
+        s.servo.start.assert_called_once_with(Target("blue", "box"))
         self.assertEqual(s.state()["agent_action"]["target"], goal)
+        self.assertEqual(s.state()["target"], goal)
         s.tick()
         s.servo.control.assert_called_once_with(s.teleop, s.data)
         s.command("stop")
@@ -165,6 +170,8 @@ class GraspTest(unittest.TestCase):
         self.assertEqual(s.mode, "manual")
         with self.assertRaisesRegex(ValueError, "接管"):
             s.command(**cmd, preview_id=preview)
+        with self.assertRaises(ValueError):
+            s.preview(action="grasp", target={"color": "red", "shape": "box"}, expected_id=s.command_id)
 
     def test_s0_inference_scene_has_matching_target_and_hard_negatives(self):
         import mujoco
@@ -188,14 +195,16 @@ class GraspTest(unittest.TestCase):
                     "box" if model.geom(f"item{i}").type == mujoco.mjtGeom.mjGEOM_BOX else "cylinder"
                     for i in range(2)
                 ]
-                self.assertEqual(distractor_shapes, [other_shape, target.shape])
-                np.testing.assert_allclose(
-                    model.geom_rgba[model.geom("item0").id, :3], COLORS[target.color]
-                )
-                self.assertFalse(
-                    np.allclose(
-                        model.geom_rgba[model.geom("item1").id, :3], COLORS[target.color]
-                    )
+                # Distractors share one other color and span both shapes, matching S0's
+                # training layout {(a, repeated), (a, other), (b, repeated)} with target
+                # as the unique-color object.
+                self.assertEqual(distractor_shapes, [target.shape, other_shape])
+                item0_rgb = model.geom_rgba[model.geom("item0").id, :3]
+                item1_rgb = model.geom_rgba[model.geom("item1").id, :3]
+                np.testing.assert_allclose(item0_rgb, item1_rgb)
+                self.assertFalse(np.allclose(item0_rgb, COLORS[target.color]))
+                self.assertTrue(
+                    any(np.allclose(item0_rgb, rgb) for name, rgb in COLORS.items() if name != target.color)
                 )
                 target_body = int(model.geom_bodyid[target_geom.id])
                 target_position = model.body(target_body).pos

@@ -12,7 +12,7 @@ from controls import Teleop
 from grasp.astar import AStar, clearance, heading, turn_delta, valid_goal
 from grasp.scene import BASKET, CLEARANCE, DOCKS, INNER, TABLES, layout_boxes, set_layout
 from grasp.task import PickPlace
-from rl.grasp.skill import Target
+from rl.grasp.skill import COLORS, SHAPES, Target
 
 DT = 0.02
 POST_GRASP_RETREAT = 0.25
@@ -69,6 +69,7 @@ class Session:
         self.place_yaw = None
         self.retreat_goal = None
         self.retreat_yaw = None
+        self.selected_target = None
         self.arm_recovery_pending = False
         self.arm_recovering = False
         self.arm_recovery_from = None
@@ -194,8 +195,11 @@ class Session:
         if action == "grasp":
             if not self.grasp_ready:
                 raise ValueError("S0 未就绪，请先导航至抓取停靠点并张开夹爪")
-            if fine or station is not None or Target.parse(target) != self.servo.target:
-                raise ValueError("S0 抓取指令与任务目标不一致")
+            if fine or station is not None:
+                raise ValueError("S0 抓取指令格式无效")
+            if target is None and expected_id is None:
+                return
+            Target.parse(target)
         elif target is not None:
             raise ValueError("仅 S0 抓取接受语义目标")
         elif (
@@ -237,9 +241,11 @@ class Session:
             ):
                 raise ValueError("指令与点击预览不一致")
         if action == "grasp":
-            self.servo.start(Target.parse(target))
+            chosen = self.servo.target if target is None and expected_id is None else Target.parse(target)
+            self.selected_target = chosen
+            self.servo.start(chosen)
             self.mode = "s0"
-            self.message = f"S0 抓取{self.servo.target.label}"
+            self.message = f"S0 抓取{chosen.label}"
             self.place_yaw = turn_delta(self.data.qpos[2] + np.pi, self.data.qpos[2])
             self.count += 1
         else:
@@ -522,8 +528,14 @@ class Session:
             "release_aligned": self.release_aligned,
             "arm_recovery_pending": self.arm_recovery_pending,
             "arm_recovering": self.arm_recovering,
-            "target": vars(self.servo.target).copy() if self.servo else None,
-            "target_label": self.servo.target.label if self.servo else "橙色圆柱",
+            "target": vars(self.selected_target).copy() if self.selected_target else None,
+            "target_label": (
+                self.selected_target.label
+                if self.selected_target
+                else ("颜色不同的物体" if self.servo else "橙色圆柱")
+            ),
+            "s0_colors": list(COLORS) if self.servo else None,
+            "s0_shapes": list(SHAPES) if self.servo else None,
             "ready": self.ready,
             "scene_id": self.scene_id,
             "task_status": "Success"

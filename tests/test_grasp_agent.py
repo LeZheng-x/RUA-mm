@@ -171,22 +171,34 @@ class AgentTest(unittest.TestCase):
     def test_s0_exposes_only_semantic_grasp_when_ready(self):
         state = dict(
             frame(0), grasp_mode="s0", grasp_ready=False,
-            target={"color": "blue", "shape": "box"}, target_label="蓝色长方体",
+            target_label="颜色不同的物体",
         )
         self.assertEqual(set(relay.available(state)), {"nav_pick"})
         state["grasp_ready"] = True
         actions = relay.available(state)
         self.assertEqual(set(actions), {"grasp"})
+        self.assertEqual(actions["grasp"]["colors"], ["orange", "blue", "green"])
+        self.assertEqual(actions["grasp"]["shapes"], ["cylinder", "box"])
+        self.assertNotIn("target", actions["grasp"])
+        for decision in (
+            {"action": "grasp", "target": {"color": "blue", "shape": "box"}},
+            {"action": "grasp", "target": {"color": "orange", "shape": "cylinder"}},
+        ):
+            self.assertEqual(relay.validate(decision, actions), decision)
         decision = {"action": "grasp", "target": {"color": "blue", "shape": "box"}}
-        self.assertEqual(relay.validate(decision, actions), decision)
         self.assertEqual(relay.command(decision, "astar", "frame-id"), {
             "action": "grasp", "target": decision["target"], "expected_id": "frame-id"
         })
         prompt = relay.system_prompt(state)
-        self.assertIn("蓝色长方体", prompt)
-        self.assertIn('"shape": "box"', prompt)
+        self.assertIn("颜色不同", prompt)
+        self.assertIn("orange", prompt)
+        self.assertIn("blue", prompt)
+        self.assertIn("green", prompt)
+        self.assertIn("cylinder", prompt)
+        self.assertIn("box", prompt)
         for invalid in (
-            {"action": "grasp", "target": {"color": "orange", "shape": "box"}},
+            {"action": "grasp", "target": {"color": "red", "shape": "box"}},
+            {"action": "grasp", "target": {"color": "blue", "shape": "sphere"}},
             {"action": "grasp", "target": {"color": "blue", "shape": "box"}, "fine": False},
         ):
             with self.subTest(invalid), self.assertRaises(ValueError):
