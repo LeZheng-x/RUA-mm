@@ -252,7 +252,7 @@ def scene_info(scene_id=1):
     }
 
 
-def add_scene(spec):
+def add_scene(spec, grasp_shapes=(), grasp_target=None):
     world = spec.worldbody
     spec.option.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
     spec.option.impratio = 20
@@ -346,18 +346,18 @@ def add_scene(spec):
             [w, WALL, DEPTH],
             blue,
         )
-    obj = world.add_body(name="cylinder", pos=OBJECT)
-    obj.add_freejoint(name="object_pose")
-    obj.add_geom(
-        name="target",
-        type=CYLINDER,
-        size=[0.03, 0.08, 0],
-        mass=0.075,
-        rgba=[0.97, 0.26, 0.055, 1],
-        friction=[1.5, 0.005, 0.001],
-        condim=4,
-        conaffinity=3,
-    )
+    if grasp_shapes:
+        return [
+            _payload(world, shape, (OBJECT[0], (i - (len(grasp_shapes) - 1) / 2) * 0.14, OBJECT[2]), i)
+            for i, shape in enumerate(grasp_shapes)
+        ]
+    if grasp_target is not None:
+        from rl.grasp.skill import COLORS
+
+        obj = _payload(world, grasp_target.shape, OBJECT)
+        spec.geom("target").rgba[:3] = COLORS[grasp_target.color]
+        return [obj]
+    obj = _payload(world, "cylinder", OBJECT)
     for z in (-0.056, 0.056):
         obj.add_geom(
             type=CYLINDER,
@@ -369,3 +369,21 @@ def add_scene(spec):
             group=1,
             rgba=[1, 0.88, 0.55, 1],
         )
+    return [obj]
+
+
+def _payload(world, shape, pos, index=None):
+    kind, size = {"cylinder": (CYLINDER, [0.03, 0.08, 0]), "box": (BOX, [0.03, 0.03, 0.08])}[shape]
+    obj = world.add_body(name=shape if index is None else f"payload{index}", pos=pos)
+    obj.add_freejoint(name="object_pose" if index is None else f"pose{index}")
+    obj.add_geom(
+        name="target" if index is None else f"item{index}",
+        type=kind,
+        size=size,
+        mass=0.075,
+        rgba=[0.97, 0.26, 0.055, 1],
+        friction=[1.5, 0.005, 0.001],
+        condim=4,
+        conaffinity=3,
+    )
+    return obj

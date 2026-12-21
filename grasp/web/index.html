@@ -35,7 +35,7 @@
       <div class="plan">
         <div class="heading">
           <h2>俯视地图</h2>
-          <div class="legend"><span>底盘</span><span>圆柱</span><span>篮子</span><span>停靠点</span></div>
+          <div class="legend"><span>底盘</span><span id="targetLegend">圆柱</span><span>篮子</span><span>停靠点</span></div>
         </div>
         <svg id="map" role="img" aria-label="俯视地图，点击空地设置导航目标">
           <defs>
@@ -77,10 +77,29 @@
   <section class="panel">
     <div class="heading">
       <h2>动作控制</h2>
-      <div class="steps"><button aria-pressed="true" id="normal">标准</button><button aria-pressed="false" id="fine">微调</button></div>
     </div>
-    <div id="controls"></div>
-    <button data-action="stop" class="stop"><span></span>停止并保持<kbd>空格</kbd></button>
+    <div class="controlTabs" role="tablist" aria-label="控制界面">
+      <button id="directTab" role="tab" aria-controls="directPanel" aria-pressed="true">逐步控制</button>
+      <button id="s0Tab" role="tab" aria-controls="s0Panel" aria-pressed="false">S0 闭环抓取</button>
+    </div>
+    <div id="directPanel" role="tabpanel" aria-labelledby="directTab">
+      <div class="steps"><button aria-pressed="true" id="normal">标准</button><button aria-pressed="false" id="fine">微调</button></div>
+      <div id="controls"></div>
+      <button data-action="stop" class="stop"><span></span>停止并保持<kbd>空格</kbd></button>
+    </div>
+    <div id="s0Panel" role="tabpanel" aria-labelledby="s0Tab" hidden>
+      <div class="s0Target"><span>语义目标</span><strong id="s0TargetLabel">—</strong></div>
+      <ol class="s0Stages">
+        <li id="s0StageNav">S2 导航至抓取桌</li>
+        <li id="s0StageGrasp">S0 视觉伺服抓取</li>
+        <li id="s0StageCarry">S2 搬运至放置篮</li>
+        <li id="s0StagePlace">S2 对准并放置</li>
+      </ol>
+      <p id="s0Message">S2 负责导航与放置，S0 根据两路 RGB 画面完成桌前对准、夹持和抬升。</p>
+      <button id="s0Start" class="primary" disabled>等待到达抓取停靠点</button>
+      <p id="s0Unavailable" hidden>当前会话未启用 S0。将 config.py 中的 AGENT_GRASP_MODE 设为 "s0" 后重启仿真。</p>
+      <button data-action="stop" class="stop"><span></span>停止并保持<kbd>空格</kbd></button>
+    </div>
   </section>
 </main>
 <div id="toast" role="alert" hidden></div>

@@ -9,8 +9,19 @@
 # 各服务的地址、模型名和密钥保存在 grasp_agent/local_config.py。
 ACTIVE_PROFILE = "gpt"
 
-# 每个任务最多执行的智能体动作数。一次导航计一步，模型重试不计步。
-AGENT_MAX_STEPS = 80
+# --agent_auto 抓取方式。
+# "direct" 由大模型逐步控制对准、夹紧和搬运。
+# "s0" 由大模型负责导航、指定目标颜色与形状、搬运和放置，S0 闭环完成桌前抓取。
+AGENT_GRASP_MODE = "s0"
+
+# 以下配置仅用于 S0。None 自动选择 runs/grasp/ 下最新的 servo.pt，
+# 也可以填写相对于仓库根目录的权重路径。目标同时决定抓取桌上的物体和任务要求。
+S0_CHECKPOINT = None
+S0_TARGET = {"color": "orange", "shape": "cylinder"}  # orange / blue / green，cylinder / box
+S0_TIMEOUT = 8.0  # 单次抓取上限，单位为仿真秒
+
+# 每个任务最多执行的智能体动作数。一次导航或一次 S0 抓取计一步，模型重试不计步。
+AGENT_MAX_STEPS = 50
 
 # 场景编号填 1 到 20 的整数，与网页「场景」下拉框对应。
 SCENE_ID = 18

@@ -168,6 +168,82 @@ class AgentTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 relay.validate(bad, relay.ACTIONS)
 
+    def test_s0_exposes_only_semantic_grasp_when_ready(self):
+        state = dict(
+            frame(0), grasp_mode="s0", grasp_ready=False,
+            target={"color": "blue", "shape": "box"}, target_label="蓝色长方体",
+        )
+        self.assertEqual(set(relay.available(state)), {"nav_pick"})
+        state["grasp_ready"] = True
+        actions = relay.available(state)
+        self.assertEqual(set(actions), {"grasp"})
+        decision = {"action": "grasp", "target": {"color": "blue", "shape": "box"}}
+        self.assertEqual(relay.validate(decision, actions), decision)
+        self.assertEqual(relay.command(decision, "astar", "frame-id"), {
+            "action": "grasp", "target": decision["target"], "expected_id": "frame-id"
+        })
+        prompt = relay.system_prompt(state)
+        self.assertIn("蓝色长方体", prompt)
+        self.assertIn('"shape": "box"', prompt)
+        for invalid in (
+            {"action": "grasp", "target": {"color": "orange", "shape": "box"}},
+            {"action": "grasp", "target": {"color": "blue", "shape": "box"}, "fine": False},
+        ):
+            with self.subTest(invalid), self.assertRaises(ValueError):
+                relay.validate(invalid, actions)
+
+    def test_s0_release_needs_centering_after_transport(self):
+        state = dict(frame(3, "Place"), grasp_mode="s0", held=True, lifted=True,
+                     gap_cm=5.9, release_aligned=False)
+        actions = relay.available(state)
+        self.assertNotIn("open", actions)
+        self.assertNotIn("widen", actions)
+        self.assertIn("forward", actions)
+        state["release_aligned"] = True
+        self.assertIn("open", relay.available(state))
+        state.update(grasp_mode="direct", release_aligned=False)
+        self.assertIn("open", relay.available(state))
+
+    def test_s2_to_s0_loop_hands_control_back_for_placement(self):
+        target = {"color": "orange", "shape": "cylinder"}
+        states = [
+            dict(frame(0), grasp_mode="s0", grasp_ready=False,
+                 target=target, target_label="橙色圆柱"),
+            dict(frame(1), grasp_mode="s0", grasp_ready=True,
+                 target=target, target_label="橙色圆柱"),
+            dict(frame(2, "Place"), grasp_mode="s0", grasp_ready=False,
+                 held=True, lifted=True, target=target, target_label="橙色圆柱"),
+            dict(frame(3, "Place"), grasp_mode="s0", grasp_ready=False,
+                 held=True, lifted=True, target=target, target_label="橙色圆柱"),
+            dict(frame(4, "Success"), grasp_mode="s0", grasp_ready=False,
+                 lifted=True, target=target, target_label="橙色圆柱"),
+        ]
+        for i, state in enumerate(states):
+            state["release_aligned"] = i == 3
+        console = Mock(agent_model="gpt-6.3-astra")
+        console.complete.return_value = states[0]
+        console.execute.side_effect = states[1:]
+        console.observe.side_effect = lambda s, h: {
+            "state": s, "history": list(h), "image": base64.b64encode(b"frame").decode()
+        }
+        choices = iter([
+            {"action": "nav_pick", "fine": False},
+            {"action": "grasp", "target": target},
+            {"action": "nav_place", "fine": False},
+            {"action": "open", "fine": False},
+        ])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            console.directory = Path(tmp)
+            result = run(console, lambda observation: next(choices), "astar", 8)
+
+        self.assertIn("Success", result)
+        self.assertEqual(console.execute.call_count, 4)
+        sent = [call.args[0] for call in console.execute.call_args_list]
+        self.assertEqual([cmd["action"] for cmd in sent], ["nav", "grasp", "nav", "open"])
+        self.assertEqual(sent[1]["target"], target)
+        self.assertEqual([cmd.get("station") for cmd in (sent[0], sent[2])], ["pick", "place"])
+
     @patch.dict(os.environ, GEOPT_PROFILE="gpt", OPENAI_BASE_URL="http://localhost/v1", OPENAI_MODEL="mock")
     @patch("grasp_agent.relay.post")
     def test_bad_output_is_bounded_and_context_is_recent(self, post):

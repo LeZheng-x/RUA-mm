@@ -47,6 +47,23 @@ section {background:white; border:1px solid var(--line); border-radius:15px}
 .steps button[aria-pressed=true], .primary {background:var(--teal); border-color:var(--teal); color:white}
 .primary:enabled:hover {background:#07564f; color:white}
 #controls {display:flex; flex-direction:column; flex:1}
+#directPanel, #s0Panel {display:flex; flex:1; flex-direction:column}
+#directPanel[hidden], #s0Panel[hidden] {display:none}
+.controlTabs {display:grid; grid-template-columns:1fr 1fr; gap:6px; margin:14px 0 4px; padding:4px; background:#edf3f1; border-radius:10px}
+.controlTabs button {min-height:38px; color:var(--muted); border:0; background:transparent}
+.controlTabs button[aria-pressed=true] {color:white; background:var(--teal)}
+.s0Target {display:flex; justify-content:space-between; align-items:center; margin:14px 0; padding:14px; background:#edf7f4; border:1px solid #cde5dd; border-radius:10px; color:var(--muted)}
+.s0Target strong {font-size:18px; color:var(--teal)}
+.s0Stages {display:grid; gap:10px; padding:0; margin:8px 0 14px; list-style:none; counter-reset:s0}
+.s0Stages li {counter-increment:s0; display:flex; align-items:center; gap:10px; padding:9px 10px; color:var(--muted); border:1px solid var(--line); border-radius:8px; font-size:14px}
+.s0Stages li:before {content:counter(s0); display:grid; place-items:center; width:24px; height:24px; flex:none; border-radius:50%; background:#edf3f1; color:var(--muted); font:600 13px Arial,sans-serif}
+.s0Stages li[data-active=true] {color:var(--teal); background:#f2faf7; border-color:#79bdb0; font-weight:600}
+.s0Stages li[data-active=true]:before {background:var(--teal); color:white}
+.s0Stages li[data-done=true] {color:#4e7770; background:#f6faf9}
+.s0Stages li[data-done=true]:before {content:"✓"; background:#d8eee8; color:var(--teal)}
+#s0Panel p {margin:8px 0 14px; font-size:13px}
+#s0Start {min-height:44px; margin:0 0 12px}
+.controlTabs ~ #s0Panel .stop {margin-top:auto}
 .group {display:flex; flex-direction:column; gap:9px; padding:clamp(9px,1.35vh,18px) 0; flex:auto}
 .group + .group {border-top:1px solid #e3ebe9}
 small {color:var(--teal); font-size:13px; font-weight:500}
@@ -98,7 +115,9 @@ p {font-size:14px; line-height:1.7}
 @media(min-width:1081px) and (max-height:850px) {
   :root {--bar:64px}
   .panel, .navigation {padding:15px}
-  .group {padding:9px 0; gap:7px}
+  .controlTabs {margin-top:8px}
+  .controlTabs button {min-height:31px}
+  .group {padding:6px 0; gap:5px}
   .grid {gap:6px}
   .route {gap:7px}
   .route p {font-size:13px; line-height:1.5}

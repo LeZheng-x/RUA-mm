@@ -10,8 +10,9 @@ import numpy as np
 
 from controls import Teleop
 from grasp.astar import AStar, clearance, heading, turn_delta, valid_goal
-from grasp.scene import CLEARANCE, DOCKS, TABLES, layout_boxes, set_layout
+from grasp.scene import BASKET, CLEARANCE, DOCKS, TABLES, layout_boxes, set_layout
 from grasp.task import PickPlace
+from rl.grasp.skill import Target
 
 DT = 0.02
 # Each entry is the key and the time at keyboard speed for one standard delta.
@@ -27,17 +28,20 @@ GRIP = {"open": 0.055, "close": 0, "widen": 0.005, "narrow": -0.005}
 
 
 class Session:
-    def __init__(self, model, nav=None, *, scene_id=1):
+    def __init__(self, model, nav=None, *, scene_id=1, servo=None):
         self.model = model
         self.data = mujoco.MjData(model)
         self.teleop = Teleop(model)
         self.task = PickPlace(model)
         self.nav = nav
+        self.servo = servo
         self.pending = deque()
         self.scene_id = scene_id
         self.reset()
 
     def reset(self):
+        if self.servo:
+            self.servo.cancel()
         mujoco.mj_resetDataKeyframe(self.model, self.data, self.model.key("home").id)
         self.boxes = set_layout(self.data, self.scene_id)
         self.obstacles = self.boxes + TABLES
@@ -63,6 +67,8 @@ class Session:
         self.release_until = 0
 
     def stop(self, message):
+        if self.mode == "s0":
+            self.servo.cancel()
         self.pending.clear()
         self.mode = "manual"
         # Hold the arm and chassis without releasing any existing pad preload.
@@ -85,35 +91,77 @@ class Session:
         if not self.ready or self.task.success or self.fault:
             raise ValueError("当前状态不允许执行模型动作")
 
-    def preview(self, action, fine=False, station=None, *, expected_id, agent_model=None):
+    @property
+    def grasp_ready(self):
+        return bool(self.servo and self.ready and not self.task.held and not self.task.lifted
+                    and not self.fault and self.servo.docked(self.data))
+
+    @property
+    def release_aligned(self):
+        # Leave room for the payload to tip and bounce on release.
+        return bool(
+            self.servo and self.task.held and self.task.lifted
+            and dist(self.data.geom(self.task.target).xpos[:2], BASKET[:2]) <= 0.04
+        )
+
+    def _check_grasp(self, action, target, fine, station, expected_id):
+        if action == "grasp":
+            if not self.grasp_ready:
+                raise ValueError("S0 未就绪，请先导航至抓取停靠点并张开夹爪")
+            if fine or station is not None or Target.parse(target) != self.servo.target:
+                raise ValueError("S0 抓取指令与任务目标不一致")
+        elif target is not None:
+            raise ValueError("仅 S0 抓取接受语义目标")
+        elif (
+            self.servo
+            and expected_id is not None
+            and not self.task.lifted
+            and (action != "nav" or station != "pick" or self.grasp_ready)
+        ):
+            raise ValueError("抓取前智能体只能导航到抓取停靠点或调用 S0")
+
+    def preview(self, action, fine=False, station=None, *, expected_id, agent_model=None, target=None):
         """Publish a display-only click sequence without accepting a motion."""
         self._check_agent(expected_id)
-        if action not in MOTIONS and action not in GRIP and action != "nav":
+        self._check_grasp(action, target, fine, station, expected_id)
+        if action not in MOTIONS and action not in GRIP and action not in ("nav", "grasp"):
             raise ValueError("没有对应的动作按钮")
         if action == "nav" and station not in DOCKS:
             raise ValueError("未知停靠点")
         self.agent_preview = {
             "id": uuid4().hex, "action": action, "fine": fine,
             "station": station, "model": agent_model,
+            "target": target,
         }
         return self.agent_preview["id"]
 
     def command(self, action, fine=False, point=None, station=None, planner="astar", scene_id=None,
-                expected_id=None, agent_model=None, preview_id=None):
+                expected_id=None, agent_model=None, preview_id=None, target=None):
         # Check and accept on the simulation thread. A human command, even stop/reset,
         # invalidates an outstanding decision. Internal navigation transitions do not.
         if expected_id is not None or preview_id is not None:
             self._check_agent(expected_id)
+        self._check_grasp(action, target, fine, station, expected_id)
         if preview_id is not None:
             preview = self.agent_preview
             if not preview or preview["id"] != preview_id:
                 raise ValueError("点击预览已失效，丢弃过期决策")
-            if (action, fine, station) != (preview["action"], preview["fine"], preview["station"]):
+            if (action, fine, station, target) != (
+                preview["action"], preview["fine"], preview["station"], preview["target"]
+            ):
                 raise ValueError("指令与点击预览不一致")
-        self._command(action, fine, point, station, planner, scene_id)
+        if action == "grasp":
+            self.servo.start(Target.parse(target))
+            self.mode = "s0"
+            self.message = f"S0 抓取{self.servo.target.label}"
+            self.count += 1
+        else:
+            self._command(action, fine, point, station, planner, scene_id)
         self.agent_preview = None
         self.command_id = uuid4().hex
         self.agent_action = {"action": action, "fine": fine} if expected_id is not None else None
+        if self.agent_action and target is not None:
+            self.agent_action["target"] = target
         if self.agent_action and agent_model:
             self.agent_action["model"] = agent_model
         self.quiet_ticks = 0
@@ -149,7 +197,7 @@ class Session:
             if len(point) != 2 or not valid_goal(*point, self.obstacles):
                 raise ValueError("请在远离障碍物和桌面的空地选点")
             if self.task.held and not self.task.lifted:
-                raise ValueError("请先抬起圆柱再导航")
+                raise ValueError("请先抬起物体再导航")
             self.requested = planner
             self.fault = None
             self.stop("正在导航")
@@ -267,7 +315,7 @@ class Session:
 
     def _navigate(self):
         if self.carrying and not self.task.held:
-            self._fail("圆柱滑落，导航已停止")
+            self._fail("物体滑落，导航已停止")
             return
         if self.mode == "turn":
             d = self.data
@@ -294,21 +342,34 @@ class Session:
             home = self.model.key("home").ctrl[3:9]
             arm = self.data.ctrl[3:9]
             arm += np.clip(home - arm, -DT, DT)
-            if np.max(np.abs(self.data.qpos[3:9] - home)) < 0.004:
+            align = self.servo and self.station == "pick" and tuple(self.goal) == DOCKS["pick"]
+            if align:
+                self.servo.align(self.data)
+            if align and self.servo.docked(self.data):
+                self.mode = "manual"
+                self.message = "已到达，S0 抓取已就绪"
+            elif not align and np.max(np.abs(self.data.qpos[3:9] - home)) < 0.004:
                 self.mode = "manual"
                 self.message = "已到达，手动控制已就绪"
             elif self.data.time >= self.settle_end:
                 self._fail("初姿调整超时，请手动调整")
 
     def tick(self):
-        if self.mode != "manual":
+        if self.mode == "s0":
+            try:
+                self.servo.control(self.teleop, self.data)
+            except (ValueError, RuntimeError) as exc:
+                self._fail(str(exc))
+        elif self.mode != "manual":
             self._navigate()
         elif self.pending:
             self._manual()
         d, m = self.data, self.model
         for _ in range(round(DT / m.opt.timestep)):
             mujoco.mj_step(m, d)
-            contact = bool(d.ncon and self.task.collision(d, carrying=self.mode != "manual"))
+            # The payload still touches the tabletop while the fingers close.
+            carrying = self.mode not in ("manual", "s0")
+            contact = bool(d.ncon and self.task.collision(d, carrying=carrying))
             # Allow a manual step away from an existing contact.
             if contact and (not self.in_contact or self.mode != "manual"):
                 self._fail("检测到碰撞，已停止", "Collision")
@@ -317,10 +378,16 @@ class Session:
         previously_missed = self.task.missed
         was_held = self.task.held
         self.task.update(d)
+        if self.mode == "s0":
+            try:
+                if self.servo.complete(d, self.task):
+                    self.stop("S0 已夹稳并抬起，保持夹持")
+            except ValueError as exc:
+                self._fail(str(exc))
         if was_held and self.task.lifted and not self.task.held:
             self.release_until = d.time + 2.0
         if self.task.missed and not previously_missed and not self.fault:
-            self._fail("圆柱落在篮外，请重新抓取或重置")
+            self._fail("物体落在篮外，请重新抓取或重置")
         # Queue exhaustion only means the last servo target has been sent.
         if self.mode == "manual" and not self.pending and np.max(np.abs(d.qvel[:11])) < 0.015:
             self.quiet_ticks += 1
@@ -333,6 +400,11 @@ class Session:
             "command_id": self.command_id,
             "agent_action": self.agent_action,
             "agent_preview": self.agent_preview,
+            "grasp_mode": "s0" if self.servo else "direct",
+            "grasp_ready": self.grasp_ready,
+            "release_aligned": self.release_aligned,
+            "target": vars(self.servo.target).copy() if self.servo else None,
+            "target_label": self.servo.target.label if self.servo else "橙色圆柱",
             "ready": self.ready,
             "scene_id": self.scene_id,
             "task_status": "Success"
@@ -340,7 +412,7 @@ class Session:
             else self.fault or ("Place" if self.task.lifted and not self.task.missed else "Pick"),
             "base": d.qpos[:3].tolist(),
             "tip": d.body("gripper").xpos.tolist(),
-            "object": d.body("cylinder").xpos.tolist(),
+            "object": d.geom(self.task.target).xpos.tolist(),
             "gap": float(d.qpos[9:11].sum()),
             "goal": self.goal,
             "station": self.station,

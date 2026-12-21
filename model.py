@@ -94,8 +94,13 @@ def robot_spec(*, training=False) -> mujoco.MjSpec:
 
 
 def build_model(
-    *, training: bool = False, field: bool = False, grasp: bool = False
+    *, training: bool = False, field: bool = False, grasp: bool = False, grasp_shapes=(),
+    grasp_target=None,
 ) -> mujoco.MjModel:
+    if (grasp_shapes or grasp_target) and not grasp:
+        raise ValueError("grasp objects require the grasp scene")
+    if grasp_shapes and grasp_target:
+        raise ValueError("choose either training objects or a pick-and-place target")
     if training and grasp:
         raise ValueError("choose the training or grasp scene")
     spec = robot_spec(training=training)
@@ -148,11 +153,12 @@ def build_model(
         rgba=[0.32, 0.37, 0.43, 1],
     )
     if grasp:
-        from grasp.scene import OBJECT, START, add_scene
+        from grasp.scene import DOCK, START, add_scene
 
-        add_scene(spec)
-        home[:2] = START
-        spec.add_key(name="home", qpos=[*home, *OBJECT, 1, 0, 0, 0], ctrl=home)
+        objects = add_scene(spec, grasp_shapes, grasp_target)
+        home[:2] = DOCK if grasp_shapes else START
+        poses = [v for obj in objects for v in (*obj.pos, 1, 0, 0, 0)]
+        spec.add_key(name="home", qpos=[*home, *poses], ctrl=home)
         return spec.compile()
     spec.add_key(name="home", qpos=home, ctrl=home)
     if training:

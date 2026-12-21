@@ -127,14 +127,19 @@ class Teleop:
         data.ctrl[self.fingers] += grip * 0.12 * dt
         twist = axes(keys, TOOL)
         if twist.any():
-            self._move_tip(data, twist, dt)
+            self.move_tip(data, twist, dt)
         np.clip(data.ctrl, *model.actuator_ctrlrange.T, out=data.ctrl)
 
-    def _move_tip(self, data, twist, dt):
-        # Evaluate at the last command, so holding a key integrates through servo lag.
+    def commanded_tip(self, data):
+        """Forward kinematics of the servo targets, before actuator lag."""
+        self.target.qpos[self.qadr] = data.ctrl
+        mujoco.mj_kinematics(self.model, self.target)
+        return self.target.body(self.tip).xpos
+
+    def move_tip(self, data, twist, dt):
+        """Integrate a normalized translation and rotation in the base frame."""
         model, target = self.model, self.target
-        target.qpos[self.qadr] = data.ctrl
-        mujoco.mj_kinematics(model, target)
+        self.commanded_tip(data)
         mujoco.mj_comPos(model, target)
         mujoco.mj_jacBody(model, target, self.jac[:3], self.jac[3:], self.tip)
         rotation = target.body("base_link_z").xmat.reshape(3, 3)

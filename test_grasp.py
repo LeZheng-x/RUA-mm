@@ -131,6 +131,31 @@ class GraspTest(unittest.TestCase):
         self.assertFalse(s.pending)
         self.assertEqual(s.count, 0)
 
+    def test_s0_grasp_preview_commits_once_and_stop_cancels_it(self):
+        from rl.grasp.skill import Target
+
+        s = self.session
+        self.wait_ready()
+        s.servo = Mock()
+        s.servo.target = Target("orange", "cylinder")
+        s.servo.docked.return_value = True
+        s.servo.complete.return_value = False
+        goal = {"color": "orange", "shape": "cylinder"}
+        cmd = dict(action="grasp", target=goal, expected_id=s.command_id)
+        preview = s.preview(**cmd)
+        self.assertEqual(s.count, 0)
+        accepted = s.command(**cmd, preview_id=preview)
+        self.assertEqual((s.mode, s.count), ("s0", 1))
+        self.assertNotEqual(accepted, cmd["expected_id"])
+        self.assertEqual(s.state()["agent_action"]["target"], goal)
+        s.tick()
+        s.servo.control.assert_called_once_with(s.teleop, s.data)
+        s.command("stop")
+        s.servo.cancel.assert_called_once_with()
+        self.assertEqual(s.mode, "manual")
+        with self.assertRaisesRegex(ValueError, "接管"):
+            s.command(**cmd, preview_id=preview)
+
     def test_recording_holds_initial_pose_during_preview(self):
         rec = Recording(self.model)
         rec.frames = queue.SimpleQueue()

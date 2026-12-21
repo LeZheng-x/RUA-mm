@@ -12,7 +12,7 @@ import subprocess
 import sys
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -28,6 +28,7 @@ from grasp.observer import observe
 from grasp.recording import Recording
 from grasp.scene import LAYOUTS, layout_boxes, scene_info
 from model import ROOT, build_model
+from rl.grasp.skill import Target
 
 WEB = Path(__file__).with_name("web")
 DESKTOP = sys.platform in ("win32", "darwin") or bool(
@@ -98,6 +99,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(json.dumps({"frames": count}).encode())
             if not isinstance(cmd, dict) or not isinstance(cmd.get("action"), str):
                 raise TypeError
+            if cmd["action"] == "grasp" and set(cmd) - {
+                "action", "target", "expected_id", "agent_model", "preview_id"
+            }:
+                raise ValueError
             if "expected_id" in cmd and not isinstance(cmd["expected_id"], str):
                 raise TypeError
             if "agent_model" in cmd and not isinstance(cmd["agent_model"], str):
@@ -123,6 +128,7 @@ class Handler(BaseHTTPRequestHandler):
         args = dict(
             action=cmd["action"], fine=cmd.get("fine") is True, station=station,
             expected_id=cmd.get("expected_id"), agent_model=cmd.get("agent_model"),
+            target=cmd.get("target"),
         )
         if self.path == "/command":
             args.update(
@@ -246,12 +252,28 @@ def main():
     )
     parser.add_argument("--checkpoint", type=Path, help="Nav latest.pt")
     parser.add_argument(
+        "--grasp-mode", choices=("direct", "s0"),
+        help="覆盖 config.py 的 AGENT_GRASP_MODE，也可单独启动 S0 控制台",
+    )
+    parser.add_argument("--s0-checkpoint", type=Path, help="覆盖 config.py 的 S0_CHECKPOINT")
+    parser.add_argument(
         "--viewer",
         action=argparse.BooleanOptionalAction,
         default=DESKTOP,
         help="Open a separate third-person MuJoCo window (default on desktop)",
     )
     args = parser.parse_args()
+    grasp_mode = args.grasp_mode or (config.AGENT_GRASP_MODE if args.agent_auto else "direct")
+    if grasp_mode not in ("direct", "s0"):
+        parser.error('config.py 中的 AGENT_GRASP_MODE 必须为 "direct" 或 "s0"')
+    if args.s0_checkpoint and grasp_mode != "s0":
+        parser.error("--s0-checkpoint 仅适用于 --grasp-mode s0")
+    target = None
+    if grasp_mode == "s0":
+        try:
+            target = Target.parse(config.S0_TARGET)
+        except ValueError as exc:
+            parser.error(f"config.py 中的 S0_TARGET 无效 · {exc}")
     scene_id = config.SCENE_ID
     try:
         layout_boxes(scene_id)
@@ -261,7 +283,14 @@ def main():
     path = args.checkpoint or max(
         ROOT.glob("runs/navigation/*/latest.pt"), key=lambda p: p.stat().st_mtime_ns, default=None
     )
-    model = build_model(grasp=True)
+    model = build_model(grasp=True, grasp_target=target)
+    servo_context = nullcontext()
+    if target:
+        from grasp.servo import load_servo
+
+        servo_context = load_servo(
+            model, target, args.s0_checkpoint or config.S0_CHECKPOINT, config.S0_TIMEOUT
+        )
     nav = None
     if path:
         import torch
@@ -273,12 +302,14 @@ def main():
         print(f"Nav · {path} · {nav.update}")
     else:
         print("未找到 Nav 权重，使用 A* 导航")
-    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
-        try:
-            session = Session(model, nav, scene_id=scene_id)
+    try:
+        with servo_context as servo, ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+            session = Session(model, nav, scene_id=scene_id, servo=servo)
             run(server, session, viewer=args.viewer, agent_auto=args.agent_auto)
-        except KeyboardInterrupt:
-            pass
+    except ValueError as exc:
+        parser.error(str(exc))
+    except KeyboardInterrupt:
+        pass
 
 
 if __name__ == "__main__":

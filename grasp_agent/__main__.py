@@ -39,6 +39,9 @@ def summary(frame):
     state["height_cm"] = round(frame["height"] * 100, 1)
     state["gap_cm"] = round(frame["gap"] * 100, 1)
     state["hint"] = frame["hint"]
+    if frame.get("grasp_mode") == "s0":
+        for key in ("grasp_mode", "grasp_ready", "release_aligned", "target"):
+            state[key] = frame[key]
     return state
 
 
@@ -102,6 +105,9 @@ class Console:
                        mode, message, count, station, planner, tip, gap} = current;
                 return {command_id, scene_id, task_status, phase, held, lifted, in_basket,
                         mode, message, count, station, planner, height: tip[2], gap,
+                        grasp_mode: current.grasp_mode, grasp_ready: current.grasp_ready,
+                        release_aligned: current.release_aligned,
+                        target: current.target, target_label: current.target_label,
                         hint: $('hint').textContent};
             }""",
             arg=[previous, expected],
@@ -197,11 +203,11 @@ def run_steps(console, decide, planner, limit, stats):
             images.mkdir(exist_ok=True)
             (images / f"{step:04}.png").write_bytes(base64.b64decode(observation["image"]))
         cmd = relay.command(decision, planner, frame["command_id"])
-        print(
-            f"#{step} {relay.ACTIONS[decision['action']][1]} "
-            f"{'微调' if decision['fine'] else ''} …",
-            flush=True,
+        label = (
+            f"S0 抓取{frame['target_label']}" if decision["action"] == "grasp"
+            else relay.ACTIONS[decision["action"]][1]
         )
+        print(f"#{step} {label} {'微调' if decision.get('fine') else ''} …", flush=True)
         frame = console.execute(cmd, step)
         stats.steps = step
         state = summary(frame)
@@ -235,7 +241,7 @@ def run_steps(console, decide, planner, limit, stats):
     )
     if status == "Success":
         console.page.screenshot(path=console.directory / "success.png")
-        return "Success · 圆柱已放稳"
+        return f"Success · {frame.get('target_label', '圆柱')}已放稳"
     if status in ("Failed", "Collision"):
         raise RuntimeError(f"{status} · {frame['message']}")
     raise RuntimeError(f"已完成 {limit} 步，达到本次上限")

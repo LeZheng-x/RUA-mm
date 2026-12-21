@@ -13,6 +13,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import config
+from rl.grasp.skill import Target
 
 from .stats import usage
 
@@ -63,7 +64,28 @@ fine=false 时底盘每步 10 cm 或 10°，末端 2 cm 或 5°，夹爪增量 1
 fine=true 时依次为 2 cm 或 2°、5 mm 或 1°、2 mm。导航、完全张开和合拢用 false。"""
 
 
+def system_prompt(state):
+    if state.get("grasp_mode") != "s0":
+        return PROMPT
+    label = Target.parse(state["target"]).label
+    return f"""你操控 GeoPT 仿真机器人，把抓取桌上的{label}放进蓝篮。
+每轮根据停稳后的截图、状态和历史，只返回 actions 中的一个动作 JSON。不要解释或输出坐标。
+先用 {{"action":"nav_pick","fine":false}} 到达抓取停靠点。grasp_ready 时调用 S0，
+仅返回 {{"action":"grasp","target":{json.dumps(state["target"])}}}，目标只含颜色和形状。
+S0 根据实时画面完成对准、闭合和稳定抬起。夹稳后你负责搬运和放置。
+用 {{"action":"nav_place","fine":false}} 前往放置停靠点。保持夹持，根据腕部画面、俯视图和提示调整，
+让物体对准篮口中央。release_aligned 为 false 时用底盘或末端移动对准，为 true 后完全张开夹爪。
+物体高 16 cm，宽 6 cm。
+除 grasp 外动作均只含 action 和布尔 fine。fine=false 时底盘每步 10 cm 或 10°，末端 2 cm 或 5°，
+夹爪增量 1 cm。fine=true 时依次为 2 cm 或 2°、5 mm 或 1°、2 mm。导航、完全张开和合拢用 false。"""
+
+
 def available(state):
+    if state.get("grasp_mode") == "s0" and not state["lifted"]:
+        if state["grasp_ready"]:
+            target = Target.parse(state["target"])
+            return {"grasp": {"description": "调用 S0 抓取" + target.label, "target": vars(target)}}
+        return {"nav_pick": ACTIONS["nav_pick"][1]}
     actions = {name: label for name, (_, label) in ACTIONS.items()}
     if state["held"] and state["lifted"]:
         del actions["nav_pick"]
@@ -71,7 +93,9 @@ def available(state):
         del actions["nav_place"]
         if state["held"]:
             del actions["nav_pick"]
-    if state.get("gap_cm", 0) >= 11:
+    if state.get("gap_cm", 0) >= 11 or (
+        state.get("grasp_mode") == "s0" and state["held"] and not state["release_aligned"]
+    ):
         actions.pop("open")
         actions.pop("widen")
     if state.get("gap_cm", 11) <= 0:
@@ -83,6 +107,12 @@ def available(state):
 
 
 def validate(decision, actions):
+    if isinstance(decision, dict) and decision.get("action") == "grasp":
+        if "grasp" not in actions or set(decision) != {"action", "target"}:
+            raise ValueError("S0 未就绪，或抓取指令包含多余字段")
+        if Target.parse(decision["target"]) != Target.parse(actions["grasp"]["target"]):
+            raise ValueError("S0 抓取目标与任务不一致")
+        return decision
     if not isinstance(decision, dict) or set(decision) != {"action", "fine"}:
         raise ValueError("模型必须返回 action 和 fine 两个字段")
     name = decision["action"]
@@ -99,6 +129,8 @@ def validate(decision, actions):
 
 def command(decision, planner, expected_id):
     name = decision["action"]
+    if name == "grasp":
+        return {"action": name, "target": decision["target"], "expected_id": expected_id}
     action = ACTIONS[name][0]
     cmd = {"action": action, "fine": decision["fine"], "expected_id": expected_id}
     if action == "nav":
@@ -252,7 +284,7 @@ def decide(observation, calls=None, *, on_prompt=None):
         {"type": "image_url", "image_url": {"url": "data:image/png;base64," + image}},
     ]
     messages = [
-        {"role": "system", "content": PROMPT},
+        {"role": "system", "content": system_prompt(state)},
         {"role": "user", "content": content},
     ]
     body = {"model": model, "messages": messages}
@@ -263,11 +295,15 @@ def decide(observation, calls=None, *, on_prompt=None):
         if effort not in ("low", "high", "max"):
             raise ValueError("MOONSHOT_REASONING_EFFORT 请选择 low、high 或 max")
         body["reasoning_effort"] = effort
+    if "grasp" in actions:
+        correction = '只返回一个 JSON，包含 "action":"grasp" 和 actions.grasp.target 指定的 "target"。'
+    else:
+        correction = '只返回一个可执行动作的 JSON，含 action 和布尔 fine。'
     if model == "MiniCPM-V-4.7-1B":
         # This model sometimes omits fine when the image is the last input.
         content.append({
             "type": "text",
-            "text": (
+            "text": correction if "grasp" in actions else (
                 '只输出一个 JSON 对象，必须同时写出 "action" 和 "fine" 两个字段。'
                 'action 只能填 actions 中的英文键名，fine 只能填布尔值 true 或 false。常规动作使用 false。'
             ),
@@ -303,7 +339,7 @@ def decide(observation, calls=None, *, on_prompt=None):
             messages.append(
                 {
                     "role": "user",
-                    "content": "输出无效。只返回一个可执行动作的 JSON，含 action 和布尔 fine。",
+                    "content": "输出无效。" + correction,
                 }
             )
 

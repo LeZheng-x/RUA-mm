@@ -1,5 +1,6 @@
 """Contact-based pick and place scoring, shared by the keyboard and web simulators."""
 
+import mujoco
 import numpy as np
 
 from grasp.scene import BASKET, DEPTH, INNER, OBJECT
@@ -12,7 +13,8 @@ class PickPlace:
         self.pads = {model.body(name).id for name in ("left_pad", "right_pad")}
         self.bodies = model.geom_bodyid
         self.robot = model.geom_contype == 2
-        self.radius, self.half_height = model.geom_size[self.target, :2]
+        self.box = model.geom_type[self.target] == mujoco.mjtGeom.mjGEOM_BOX
+        self.size = model.geom_size[self.target]
         self.reset()
 
     def reset(self):
@@ -22,7 +24,7 @@ class PickPlace:
 
     def collision(self, data, carrying=True):
         # Finger contacts with the payload are expected. Still detect impacts with
-        # the table, walls, and the carried cylinder hitting the environment.
+        # the table, walls, and the carried object hitting the environment.
         for a, b in data.contact.geom:
             if self.target in (a, b):
                 other = b if a == self.target else a
@@ -45,9 +47,13 @@ class PickPlace:
         obj = data.geom(self.target)
         self.lifted |= bool(self.held and obj.xpos[2] > OBJECT[2] + 0.02)
 
-        # Exact axis-aligned half extents of the rotated cylinder, including tilt.
-        axis = obj.xmat.reshape(3, 3)[:, 2]
-        extent = self.half_height * abs(axis) + self.radius * np.sqrt(np.maximum(0, 1 - axis**2))
+        # Exact axis-aligned half extents, including tilt.
+        rotation = obj.xmat.reshape(3, 3)
+        if self.box:
+            extent = abs(rotation) @ self.size
+        else:
+            axis = rotation[:, 2]
+            extent = self.size[1] * abs(axis) + self.size[0] * np.sqrt(np.maximum(0, 1 - axis**2))
         delta = obj.xpos - BASKET
         self.inside = bool(
             np.all(abs(delta[:2]) + extent[:2] <= np.array(INNER) / 2 + 0.001)

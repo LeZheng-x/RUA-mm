@@ -54,15 +54,19 @@ function notice(text) {
 }
 
 async function send(action, scene_id) {
-  const button = buttons[action];
+  const button = action === "grasp" ? $("s0Start") : buttons[action];
   if (button) {
     button.classList.add("pulse");
     setTimeout(() => button.classList.remove("pulse"), 160);
   }
   try {
+    const command = action === "grasp"
+      ? {action, target: current?.target}
+      : {action, scene_id, fine, point:action === "nav" ? selected : null,
+         station, planner:$("planner").value};
     const response = await fetch("/command", {
       method:"POST", headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({action, scene_id, fine, point:action === "nav" ? selected : null, station, planner:$("planner").value})
+      body:JSON.stringify(command)
     });
     const {error} = await response.json();
     if (error) notice(error);
@@ -146,6 +150,17 @@ function drawMap() {
 $("choose").onclick = () => select(scene.dock, "pick");
 $("place").onclick = () => select(scene.docks.place, "place");
 $("go").onclick = () => send("nav");
+$("s0Start").onclick = () => send("grasp");
+
+function selectInterface(name) {
+  const s0 = name === "s0";
+  $("directTab").setAttribute("aria-pressed", String(!s0));
+  $("s0Tab").setAttribute("aria-pressed", String(s0));
+  $("directPanel").hidden = s0;
+  $("s0Panel").hidden = !s0;
+}
+$("directTab").onclick = () => selectInterface("direct");
+$("s0Tab").onclick = () => selectInterface("s0");
 
 function updateNav(s) {
   const busy = s.mode !== "manual";
@@ -160,8 +175,15 @@ function updateNav(s) {
   $("place").setAttribute("aria-pressed",String(placing));
   $("planner").disabled = busy;
   $("go").disabled = busy;
+  $("s0Start").disabled = s.grasp_mode !== "s0" || !s.grasp_ready || busy;
+  $("s0Start").textContent = s.mode === "s0" ? "S0 抓取执行中…" :
+    s.grasp_ready ? "调用 S0 抓取" + s.target_label : "等待到达抓取停靠点";
+  $("s0Unavailable").hidden = s.grasp_mode === "s0";
+  $("s0TargetLabel").textContent = s.target_label || "橙色圆柱";
   $("path").setAttribute("points",s.path?.length ? [s.base,...s.path].map(([x,y]) => [100*x,-100*y].join(",")).join(" ") : "");
-  $("go").textContent = busy ? "导航执行中…" : "开始导航  →";
+  $("go").textContent = busy
+    ? s.mode === "s0" ? "S0 抓取执行中…" : "导航执行中…"
+    : "开始导航  →";
   $("model").textContent = s.nav ? "自动 · Nav → A*" : "自动 · A*";
   $("planner").querySelector('[value="nav"]').disabled = !s.nav;
   $("planner").title = s.nav ? "Nav 权重 · " + s.nav : "未加载 Nav 权重";
@@ -171,23 +193,27 @@ function updateNav(s) {
   $("map").style.pointerEvents = busy ? "none" : "auto";
   $("phase").textContent = s.task_status;
   $("phase").dataset.state = s.task_status;
+  const label = s.target_label || "橙色圆柱";
   let hint = placing ? "选择放置篮停靠点，或点选空地。车头将朝向篮子。" :
-    "夹起橙色圆柱，放入蓝色篮子。点击地图空地可自选停靠点。";
-  if (busy) hint = s.mode === "astar" ? "沿虚线执行 A* 路线，按空格可停止。" : "按空格停止，或点击任一动作接管。";
-  else if (s.phase === "lift") hint = "已夹住圆柱。抬高，让圆柱底部高过篮沿。";
+    "夹起" + label + "，放入蓝色篮子。点击地图空地可自选停靠点。";
+  if (busy) hint = s.mode === "astar" ? "沿虚线执行 A* 路线，按空格可停止。" :
+    s.mode === "s0" ? "S0 正在根据实时相机画面对准并夹起" + label + "。" :
+    "按空格停止，或点击任一动作接管。";
+  else if (s.grasp_mode === "s0" && s.grasp_ready) hint = "S2 已到达抓取停靠点。切换到 S0 闭环抓取界面启动抓取。";
+  else if (s.phase === "lift") hint = "已夹住" + label + "。抬高，让物体底部高过篮沿。";
   else if (s.phase === "carry") {
     const [x,y,z] = scene.basket.floor;
     const [dx,dy] = [s.object[0]-x,s.object[1]-y];
-    if (s.object[2] < z+scene.basket.depth+.10) hint = "请再抬高圆柱，避免搬运时碰到篮沿。";
-    else if (Math.hypot(dx,dy) < .13) hint = "圆柱已对准篮口。停稳后张开夹爪。";
-    else if (Math.hypot(dx,dy) < .45) hint = "微调位置，让橙色圆柱对准蓝色篮口中心。";
+    if (s.object[2] < z+scene.basket.depth+.10) hint = "请再抬高物体，避免搬运时碰到篮沿。";
+    else if (Math.hypot(dx,dy) < .13) hint = label + "已对准篮口。停稳后张开夹爪。";
+    else if (Math.hypot(dx,dy) < .45) hint = "微调位置，让" + label + "对准蓝色篮口中心。";
     else hint = "保持夹持，导航到放置篮，再手动对准篮口。";
   }
   else if (s.phase === "settling") hint = "等待圆柱在篮底静止。";
   else if (s.lifted) hint = "圆柱已松开。请确认落点，或重置后再试。";
 
   if (s.task_status === "Failed" || s.task_status === "Collision") hint = s.message+"。可手动调整或重置场景。";
-  if (s.success) hint = "任务成功！圆柱已放稳。重置场景可再试一次。";
+  if (s.success) hint = "任务成功！" + label + "已放稳。重置场景可再试一次。";
   $("hint").textContent = hint;
 }
 // Only the recording tab acknowledges completion. The pointer never sends input.
@@ -196,7 +222,9 @@ async function showAgentAction(preview) {
   const {action, fine: precise} = preview;
   const targets = action === "nav"
     ? [$(preview.station === "place" ? "place" : "choose"), $("go")]
-    : [buttons[action]];
+    : [action === "grasp" ? $("s0Start") : buttons[action]];
+  if (action === "grasp") selectInterface("s0");
+  else if (action !== "nav" && current?.grasp_mode === "s0") selectInterface("direct");
   if (!targets[0]) return;
   if (fine !== precise) {
     targets.unshift($(precise ? "fine" : "normal"));
@@ -246,8 +274,14 @@ function update(s) {
   const changed = current?.command_id !== s.command_id;
   const previewChanged = s.agent_preview?.id !== current?.agent_preview?.id;
   if (changed || previewChanged) showAgentModel(s.agent_preview?.model || s.agent_action?.model);
-  if (s.phase === "carry" && current?.phase !== "carry") select(scene.docks.place,"place");
+  if (s.phase === "carry" &&
+      (current?.phase !== "carry" || (current?.mode === "s0" && s.mode === "manual"))) {
+    select(scene.docks.place,"place");
+  }
   if (s.time < current?.time || (s.count === 0 && current?.count)) select(scene.dock,"pick");
+  if (!current || current.grasp_mode !== s.grasp_mode || s.time < (current?.time ?? 0)) {
+    selectInterface(s.grasp_mode === "s0" ? "s0" : "direct");
+  }
   if (s.success && !current?.success) notice("任务成功 · 圆柱已放入篮子");
   current = s;
   for (const id of ["front_rgb","wrist_rgb"]) $(id).src = "data:image/jpeg;base64," + s[id];
@@ -258,6 +292,32 @@ function update(s) {
   place("base",s.base);
   place("object",s.object.slice(0,2));
   place("tip",s.tip.slice(0,2));
+  const targetName = s.target?.shape === "box" ? "长方体" : "圆柱";
+  const color = {orange:"#e66920", blue:"#176ccc", green:"#22a35a"}[s.target?.color] || "#e66920";
+  $("targetLegend").textContent = targetName;
+  const marker = $("object");
+  if (s.target?.shape === "box") {
+    marker.innerHTML = '<rect x="-10" y="-10" width="20" height="20" rx="3" fill="' + color + '" stroke="white" stroke-width="3"/>';
+  } else {
+    marker.innerHTML = '<circle r="11" fill="' + color + '" stroke="white" stroke-width="3"/>';
+  }
+  const completed = s.mode !== "s0" &&
+    (s.phase === "carry" || s.phase === "settling" || s.phase === "success" || s.success);
+  const setStage = (id, active, done) => {
+    const item = $(id);
+    item.dataset.active = String(active);
+    item.dataset.done = String(done);
+  };
+  setStage("s0StageNav", !s.grasp_ready && !completed && s.mode !== "s0", s.grasp_ready || completed);
+  setStage("s0StageGrasp", s.mode === "s0" || s.grasp_ready, completed);
+  setStage("s0StageCarry", completed && !s.success, s.phase === "settling" || s.success);
+  setStage("s0StagePlace", s.phase === "settling", s.success);
+  $("s0Message").textContent = s.success ? "任务成功，" + (s.target_label || "目标物体") + "已放稳。" :
+    s.mode === "s0" ? "S0 正在根据实时 RGB 画面输出连续末端动作。" :
+    s.grasp_ready ? "S2 已完成导航，S0 现在可以接管桌前抓取。" :
+    s.lifted ? "S0 已交还控制权。S2 负责导航搬运，并根据相机画面完成放置。" :
+    s.grasp_mode === "s0" ? "S2 负责导航与放置，S0 根据两路 RGB 画面完成桌前对准、夹持和抬升。" :
+    "当前会话运行逐步控制模式。启用 S0 请在 config.py 中切换 AGENT_GRASP_MODE。";
   updateNav(s);
   if (previewChanged && s.agent_preview) showAgentAction(s.agent_preview);
 }
