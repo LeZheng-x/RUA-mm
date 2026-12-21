@@ -8,7 +8,7 @@ import mujoco
 import numpy as np
 
 from grasp.astar import clearance, plan, valid_goal
-from grasp.control import DT, Session
+from grasp.control import DT, POST_GRASP_RETREAT, Session
 from grasp.recording import Recording
 from grasp.scene import (
     BASKET,
@@ -277,6 +277,45 @@ class GraspTest(unittest.TestCase):
         self.assertFalse(s.arm_recovering)
         np.testing.assert_allclose(s.data.ctrl[3:9], home, atol=1e-9)
         np.testing.assert_allclose(s.data.ctrl[9:11], [0.012, 0.012], atol=1e-9)
+
+    def test_s0_post_grasp_retreat_backs_up_safely_in_every_scene(self):
+        from rl.grasp.skill import Target
+
+        target = Target("orange", "cylinder")
+        model = build_model(grasp=True, grasp_target=target)
+        for scene_id in range(1, len(LAYOUTS) + 1):
+            with self.subTest(scene_id=scene_id):
+                s = Session(model, scene_id=scene_id, servo=Mock())
+                s.servo.target = target
+                s.task.held = s.task.lifted = True
+                s.data.qpos[:2] = s.data.ctrl[:2] = DOCK
+                s.data.qpos[2] = s.data.ctrl[2] = 0.0
+                mujoco.mj_forward(model, s.data)
+                s._start_post_grasp_retreat()
+                self.assertEqual(s.mode, "retreat")
+                self.assertAlmostEqual(DOCK[0] - s.retreat_goal[0], POST_GRASP_RETREAT, places=3)
+                self.assertAlmostEqual(s.retreat_goal[1], DOCK[1], places=3)
+                self.assertTrue(valid_goal(*s.retreat_goal, s.obstacles))
+
+        # Complete the retreat and confirm arm recovery schedules and place dock centers.
+        s = Session(model, scene_id=18, servo=Mock())
+        s.servo.target = target
+        s.task.held = s.task.lifted = True
+        s.task.update = Mock()
+        s.task.collision = Mock(return_value=False)
+        s.data.qpos[:2] = s.data.ctrl[:2] = DOCK
+        s.data.qpos[2] = s.data.ctrl[2] = 0.0
+        mujoco.mj_forward(model, s.data)
+        s._start_post_grasp_retreat()
+        for _ in range(120):
+            s.tick()
+            if s.mode == "manual":
+                break
+        self.assertEqual(s.mode, "manual")
+        self.assertTrue(s.arm_recovery_pending)
+        self.assertAlmostEqual(s.data.qpos[0], DOCK[0] - POST_GRASP_RETREAT, delta=0.015)
+        self.assertAlmostEqual(s.data.qpos[2], 0.0, places=3)
+        self.assertEqual(s._place_goal(), PLACE_DOCK)
 
     def test_recording_holds_initial_pose_during_preview(self):
         rec = Recording(self.model)

@@ -15,6 +15,7 @@ from grasp.task import PickPlace
 from rl.grasp.skill import Target
 
 DT = 0.02
+POST_GRASP_RETREAT = 0.25
 # Each entry is the key and the time at keyboard speed for one standard delta.
 MOTIONS = {
     "forward": (glfw.KEY_UP, 0.10 / 0.45),
@@ -66,6 +67,8 @@ class Session:
         self.quiet_ticks = 0
         self.release_until = 0
         self.place_yaw = None
+        self.retreat_goal = None
+        self.retreat_yaw = None
         self.arm_recovery_pending = False
         self.arm_recovering = False
         self.arm_recovery_from = None
@@ -76,6 +79,7 @@ class Session:
         if self.mode == "s0":
             self.servo.cancel()
         self.pending.clear()
+        self.retreat_goal = None
         self.mode = "manual"
         # Hold the arm and chassis without releasing any existing pad preload.
         self.data.ctrl[:9] = self.data.qpos[:9]
@@ -148,17 +152,43 @@ class Session:
         return bool(np.all(abs(obj.xpos[:2] - BASKET[:2]) + extent[:2] <= margin))
 
     def _place_goal(self):
-        # Keep the base at the safe dock line and offset it laterally so the
-        # carried object sits over the basket after the return turn.
+        # Keep the base at the safe dock line. When arm recovery will return the
+        # joints to home (centered on y=0), dock directly at the basket centre;
+        # otherwise offset laterally for the held object's offset.
+        if self.arm_recovery_pending or self.arm_recovering:
+            return DOCKS["place"]
         object_offset = self.data.geom(self.task.target).xpos[:2] - self.data.qpos[:2]
         return (DOCKS["place"][0], BASKET[1] + float(object_offset[1]))
+
+    def _start_post_grasp_retreat(self):
+        self.servo.cancel()
+        self.carrying = True
+        yaw = self.data.qpos[2]
+        direction = np.array([np.cos(yaw), np.sin(yaw)])
+        start = self.data.qpos[:2].copy()
+        distance = POST_GRASP_RETREAT
+        goal = None
+        while distance >= 0.05:
+            candidate = start - distance * direction
+            samples = np.linspace(start, candidate, max(2, int(distance / 0.025) + 1))
+            if all(valid_goal(*point, self.obstacles) for point in samples[1:]):
+                goal = candidate
+                break
+            distance -= 0.025
+        if goal is None:
+            self._schedule_arm_recovery_after_grasp()
+            return
+        self.retreat_goal = goal
+        self.retreat_yaw = float(self.data.ctrl[2])
+        self.mode = "retreat"
+        self.message = "S0 已夹稳，正在稍微后退以避开桌面物体"
 
     def _schedule_arm_recovery_after_grasp(self):
         self.servo.cancel()
         self.mode = "manual"
         self.carrying = True
         self.arm_recovery_pending = True
-        self.message = "S0 已夹稳，夹爪保持闭合；放置导航开始时将平滑收回机械臂"
+        self.message = "S0 已夹稳并稍微后退，夹爪保持闭合；放置导航开始时将平滑收回机械臂"
 
     def _check_grasp(self, action, target, fine, station, expected_id):
         if action == "grasp":
@@ -389,6 +419,18 @@ class Session:
         if self.carrying and not self.task.held:
             self._fail("物体滑落，导航已停止")
             return
+        if self.mode == "retreat":
+            d = self.data
+            delta = self.retreat_goal - d.ctrl[:2]
+            distance = np.linalg.norm(delta)
+            d.ctrl[2] = self.retreat_yaw
+            if distance <= 0.005 and dist(d.qpos[:2], self.retreat_goal) <= 0.015:
+                d.ctrl[:2] = self.retreat_goal
+                self.retreat_goal = None
+                self._schedule_arm_recovery_after_grasp()
+            elif distance > 1e-8:
+                d.ctrl[:2] += delta / distance * min(0.25 * DT, distance)
+            return
         if self.arm_recovery_pending and self.carrying and self.station == "place":
             self._start_arm_recovery()
         if self.mode == "turn":
@@ -456,7 +498,7 @@ class Session:
         if self.mode == "s0":
             try:
                 if self.servo.complete(d, self.task):
-                    self._schedule_arm_recovery_after_grasp()
+                    self._start_post_grasp_retreat()
             except ValueError as exc:
                 self._fail(str(exc))
         if was_held and self.task.lifted and not self.task.held:

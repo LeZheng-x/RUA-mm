@@ -198,6 +198,7 @@ function updateNav(s) {
     "夹起" + label + "，放入蓝色篮子。点击地图空地可自选停靠点。";
   if (busy) hint = s.mode === "astar" ? "沿虚线执行 A* 路线，按空格可停止。" :
     s.mode === "s0" ? "S0 正在根据实时相机画面对准并夹起" + label + "。" :
+    s.mode === "retreat" ? "保持夹持，正在稍微后退以避开桌面物体。" :
     s.mode === "turn" && s.grasp_mode === "s0" ? "已退到安全区域，正在转向放置路线。" :
     "按空格停止，或点击任一动作接管。";
   else if (s.grasp_mode === "s0" && s.grasp_ready) hint = "S2 已到达抓取停靠点。切换到 S0 闭环抓取界面启动抓取。";
