@@ -46,14 +46,17 @@ class Recording:
             )
             self.thread.start()
 
-    def begin_action(self):
-        """Start the clock on acceptance, before the simulation takes its first step."""
+    def begin_action(self, data, preview_start=None):
+        """Commit the preview only after the command passes the stale-state check."""
         if self.frames is None:
             return
         with self.lock:
             if self.frames is not None and self.start_time is None:
                 self.first_index = self.last_index + 1
-                self.start_time = time.monotonic()
+                self.start_time = preview_start if preview_start is not None else time.monotonic()
+        # The encoder repeats this pre-motion pose through the click sequence.
+        # Sampling before the first tick keeps both views on the same timeline.
+        self.sample(data)
 
     def pause(self, run_id):
         with self.lock:

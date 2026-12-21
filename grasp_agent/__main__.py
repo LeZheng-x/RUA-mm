@@ -135,17 +135,33 @@ class Console:
         with self.videos.action(step):
             return self._execute(cmd)
 
-    def _execute(self, cmd):
-        if self.agent_model:
-            cmd = {**cmd, "agent_model": self.agent_model}
+    def _submit(self, path, cmd):
         response = self.page.request.post(
-            self.url + "/command", data=cmd, timeout=10000
+            self.url + path, data=cmd, timeout=10000
         )
+        if (path == "/preview" and not response.ok
+                and "application/json" not in response.headers.get("content-type", "")):
+            raise RuntimeError("控制台不支持点击预览，请重启新版 python -m grasp")
         result = response.json()
         if not response.ok or result.get("error"):
             raise RuntimeError(
                 result.get("error") or f"指令提交失败 HTTP {response.status}"
             )
+        return result
+
+    def _execute(self, cmd):
+        if self.agent_model:
+            cmd = {**cmd, "agent_model": self.agent_model}
+        preview = self._submit("/preview", cmd)["preview_id"]
+        self.page.wait_for_function(
+            """([id, expected]) => {
+                if (document.querySelector('.offline')) throw Error('仿真连接中断');
+                if (!current || current.command_id !== expected) throw Error('外部指令已接管');
+                return current.agent_preview?.id === id && completedPreview === id;
+            }""",
+            arg=[preview, cmd["expected_id"]], timeout=10000,
+        ).dispose()
+        result = self._submit("/command", {**cmd, "preview_id": preview})
         frame = self.complete(cmd["expected_id"], result["command_id"])
         if frame["task_status"] in ("Success", "Failed", "Collision"):
             self.page.wait_for_timeout(750)

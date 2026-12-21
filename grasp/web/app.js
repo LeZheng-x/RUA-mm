@@ -190,16 +190,16 @@ function updateNav(s) {
   if (s.success) hint = "任务成功！圆柱已放稳。重置场景可再试一次。";
   $("hint").textContent = hint;
 }
-// Replay the accepted command on every open console. The pointer never sends input.
-async function showAgentAction(s) {
-  const {action, fine: precise} = s.agent_action;
+// Only the recording tab acknowledges completion. The pointer never sends input.
+let completedPreview = null;
+async function showAgentAction(preview) {
+  const {action, fine: precise} = preview;
   const targets = action === "nav"
-    ? [$(s.station === "place" ? "place" : "choose"), $("go")]
+    ? [$(preview.station === "place" ? "place" : "choose"), $("go")]
     : [buttons[action]];
   if (!targets[0]) return;
   if (fine !== precise) {
     targets.unshift($(precise ? "fine" : "normal"));
-    setFine(precise);
   }
   const pointer = document.createElement("div");
   pointer.className = "agent-pointer";
@@ -208,7 +208,7 @@ async function showAgentAction(s) {
   document.body.append(pointer);
   try {
     for (const button of targets) {
-      if (current.command_id !== s.command_id) break;
+      if (current?.agent_preview?.id !== preview.id) return;
       const box = button.getBoundingClientRect();
       pointer.style.left = (box.left + box.width * .68) + "px";
       pointer.style.top = (box.top + box.height * .55) + "px";
@@ -227,7 +227,12 @@ async function showAgentAction(s) {
       ], 520);
       await press.finished;
       press.cancel();
+      if (current?.agent_preview?.id !== preview.id) return;
+      if (button === $("fine") || button === $("normal")) setFine(precise);
+      if (button === $("choose")) select(scene.dock, "pick");
+      if (button === $("place")) select(scene.docks.place, "place");
     }
+    completedPreview = preview.id;
   } finally {
     pointer.remove();
   }
@@ -239,8 +244,8 @@ function showAgentModel(name) {
 }
 function update(s) {
   const changed = current?.command_id !== s.command_id;
-  if (changed) showAgentModel(s.agent_action?.model);
-  const clicked = s.agent_action && current && changed;
+  const previewChanged = s.agent_preview?.id !== current?.agent_preview?.id;
+  if (changed || previewChanged) showAgentModel(s.agent_preview?.model || s.agent_action?.model);
   if (s.phase === "carry" && current?.phase !== "carry") select(scene.docks.place,"place");
   if (s.time < current?.time || (s.count === 0 && current?.count)) select(scene.dock,"pick");
   if (s.success && !current?.success) notice("任务成功 · 圆柱已放入篮子");
@@ -254,7 +259,7 @@ function update(s) {
   place("object",s.object.slice(0,2));
   place("tip",s.tip.slice(0,2));
   updateNav(s);
-  if (clicked) showAgentAction(s);
+  if (previewChanged && s.agent_preview) showAgentAction(s.agent_preview);
 }
 async function refresh() {
   try {

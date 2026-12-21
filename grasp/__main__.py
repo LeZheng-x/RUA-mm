@@ -75,7 +75,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_POST(self):
-        if self.path not in ("/command", "/record/start", "/record/stop", "/record/pause") or self.headers.get_content_type() != "application/json":
+        if self.path not in ("/preview", "/command", "/record/start", "/record/stop", "/record/pause"):
+            return self.send_error(400)
+        if self.headers.get_content_type() != "application/json":
             return self.send_error(400)
         try:
             length = int(self.headers["Content-Length"])
@@ -100,6 +102,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise TypeError
             if "agent_model" in cmd and not isinstance(cmd["agent_model"], str):
                 raise TypeError
+            if "preview_id" in cmd and not isinstance(cmd["preview_id"], str):
+                raise TypeError
             planner = cmd.get("planner", "astar")
             if not isinstance(planner, str):
                 raise TypeError
@@ -116,21 +120,16 @@ class Handler(BaseHTTPRequestHandler):
         except (TypeError, KeyError, ValueError, OverflowError):
             return self.send_error(400)
         result = queue.Queue(1)
-        self.server.commands.put(
-            (
-                (
-                    cmd["action"],
-                    cmd.get("fine") is True,
-                    point,
-                    station,
-                    planner,
-                    cmd.get("scene_id"),
-                    cmd.get("expected_id"),
-                    cmd.get("agent_model"),
-                ),
-                result,
-            )
+        args = dict(
+            action=cmd["action"], fine=cmd.get("fine") is True, station=station,
+            expected_id=cmd.get("expected_id"), agent_model=cmd.get("agent_model"),
         )
+        if self.path == "/command":
+            args.update(
+                point=point, planner=planner, scene_id=cmd.get("scene_id"),
+                preview_id=cmd.get("preview_id"),
+            )
+        self.server.commands.put((self.path, args, result))
         receipt = result.get()
         self.respond(json.dumps(receipt).encode(), status=400 if receipt["error"] else 200)
 
@@ -196,6 +195,7 @@ def run(server, session, *, viewer, agent_auto=False):
 def simulate(server, session, renderer, sync_viewer, agent=None):
     tick = 0
     deadline = time.monotonic()
+    preview_start = None
     while True:
         if agent is not None and agent.poll() is not None:
             if agent.returncode:
@@ -204,18 +204,28 @@ def simulate(server, session, renderer, sync_viewer, agent=None):
                 print("智能体已完成，按 Ctrl+C 关闭仿真。", flush=True)
             agent = None
         while not server.commands.empty():
-            args, result = server.commands.get()
+            path, args, result = server.commands.get()
             try:
-                command_id = session.command(*args)
+                if path == "/preview":
+                    preview_id = session.preview(**args)
+                    preview_start = time.monotonic()
+                    result.put({"error": None, "preview_id": preview_id})
+                    continue
+                command_id = session.command(**args)
             except ValueError as exc:
                 result.put({"error": str(exc)})
             else:
                 if session.agent_action:
-                    server.recording.begin_action()
-                if args[0] == "scene":
+                    start = preview_start if args["preview_id"] else None
+                    server.recording.begin_action(session.data, start)
+                preview_start = None
+                if args["action"] == "scene":
                     server.scene = json.dumps(scene_info(session.scene_id)).encode()
                     server.frame = frame(renderer, session)
                 result.put({"error": None, "command_id": command_id})
+        if preview_start is not None and time.monotonic() - preview_start > 10:
+            session.agent_preview = None
+            preview_start = None
         session.tick()
         server.recording.sample(session.data)
         if sync_viewer:

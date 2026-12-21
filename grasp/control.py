@@ -58,6 +58,7 @@ class Session:
         self.task.reset()
         self.command_id = uuid4().hex
         self.agent_action = None
+        self.agent_preview = None
         self.quiet_ticks = 0
         self.release_until = 0
 
@@ -78,16 +79,39 @@ class Session:
             and (self.data.time >= self.release_until or self.task.success or bool(self.fault))
         )
 
+    def _check_agent(self, expected_id):
+        if expected_id != self.command_id:
+            raise ValueError("控制已被接管，丢弃过期决策")
+        if not self.ready or self.task.success or self.fault:
+            raise ValueError("当前状态不允许执行模型动作")
+
+    def preview(self, action, fine=False, station=None, *, expected_id, agent_model=None):
+        """Publish a display-only click sequence without accepting a motion."""
+        self._check_agent(expected_id)
+        if action not in MOTIONS and action not in GRIP and action != "nav":
+            raise ValueError("没有对应的动作按钮")
+        if action == "nav" and station not in DOCKS:
+            raise ValueError("未知停靠点")
+        self.agent_preview = {
+            "id": uuid4().hex, "action": action, "fine": fine,
+            "station": station, "model": agent_model,
+        }
+        return self.agent_preview["id"]
+
     def command(self, action, fine=False, point=None, station=None, planner="astar", scene_id=None,
-                expected_id=None, agent_model=None):
+                expected_id=None, agent_model=None, preview_id=None):
         # Check and accept on the simulation thread. A human command, even stop/reset,
         # invalidates an outstanding decision. Internal navigation transitions do not.
-        if expected_id is not None:
-            if expected_id != self.command_id:
-                raise ValueError("控制已被接管，丢弃过期决策")
-            if not self.ready or self.task.success or self.fault:
-                raise ValueError("当前状态不允许执行模型动作")
+        if expected_id is not None or preview_id is not None:
+            self._check_agent(expected_id)
+        if preview_id is not None:
+            preview = self.agent_preview
+            if not preview or preview["id"] != preview_id:
+                raise ValueError("点击预览已失效，丢弃过期决策")
+            if (action, fine, station) != (preview["action"], preview["fine"], preview["station"]):
+                raise ValueError("指令与点击预览不一致")
         self._command(action, fine, point, station, planner, scene_id)
+        self.agent_preview = None
         self.command_id = uuid4().hex
         self.agent_action = {"action": action, "fine": fine} if expected_id is not None else None
         if self.agent_action and agent_model:
@@ -308,6 +332,7 @@ class Session:
         return {
             "command_id": self.command_id,
             "agent_action": self.agent_action,
+            "agent_preview": self.agent_preview,
             "ready": self.ready,
             "scene_id": self.scene_id,
             "task_status": "Success"

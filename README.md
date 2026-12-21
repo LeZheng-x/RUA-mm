@@ -109,7 +109,7 @@ uv run --no-project --with playwright python -m grasp_agent --relay http://127.0
 
 ### 录屏与用量统计
 
-运行智能体时，控制台会在仿真接受模型指令后用鼠标指针和橙色边框标出对应按钮。每步从提交动作开始录制，保留完整点击、导航、停稳和落篮判定过程，等待模型回复和重试时暂停两路录制。每条决策只执行一次。
+每步从点击预览开始录制。控制台先按顺序显示鼠标点击，例如先选停靠点，再点「开始导航」。录屏页播完最后一次点击后，智能体才提交动作。点击期间手动接管、重置或切换场景会使原决策失效。两路回放都保留点击时段，MuJoCo 视角在此期间显示动作前的姿态。等待模型回复和重试的时间仍从两路视频中去除。
 
 - `console.mp4` 以 1280 × 800 保存控制台回放，包含模型名称和点击动画。转码成功后自动清理临时片段，失败时终端会显示片段所在的临时目录。
 - `observations/0001.png` 等文件保存每次决策前的原始模型输入图。
@@ -123,6 +123,7 @@ uv run --no-project --with playwright python -m grasp_agent --relay http://127.0
 
 ### 本机控制接口
 
+- `POST /preview` 用于展示智能体准备点击的按钮，带上动作参数和 `expected_id`，返回 `preview_id`。预览不会移动机器人或增加步数。录屏页完成点击后，智能体向 `/command` 提交相同的动作和这两个编号。预览在接管、重置、被新预览替换或等待超过 10 秒后失效。
 - `GET /scene` 返回可选布局列表 `scenes`、当前编号 `scene_id`、障碍物、地图边界、抓取桌 `table`、放置台 `place_table`、高度 `table_height` 和 `place_height`、两处停靠点 `docks.pick` 与 `docks.place`、篮子 `basket`。其中 `floor` 是篮底内表面中心，`inner` 是内长宽，`depth` 是内深，长度均以米计。原字段 `dock` 仍指抓取桌停靠点。
 - `POST /command` 使用 JSON。`{"action":"scene","scene_id":13}` 切换到第 13 个场景并重置回合，编号从 1 到 20。发送 `{"action":"nav","station":"pick"}` 或 `{"action":"nav","station":"place"}` 可前往对应停靠点。可选的 `planner` 默认为 `astar`，传 `nav` 仅运行模型，传 `auto` 使用 Nav 并允许 A* 接管。可选的 `point` 为底盘目标平面坐标，覆盖默认停靠点。手动指令可以接管导航，`{"action":"reset"}` 重置场景。
 - `GET /frame` 返回双相机画面、场景编号 `scene_id`、任务状态 `task_status` 与仿真状态。`planner` 为最近使用的导航器（`nav` 或 `astar`），`fallback_reason` 记录最近一次导航的接管原因，`path` 返回 A* 剩余轨迹的平面采样点，退回原折线时返回剩余路点。`station` 为最近一次导航指定的工作台，`phase` 为 `pick`、`lift`、`carry`、`settling` 或 `success`。`held` 表示双指正在接触圆柱，`lifted` 表示本回合已夹起过，`in_basket` 表示当前圆柱完整位于篮内，`success` 表示本回合已成功。

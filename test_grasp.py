@@ -1,5 +1,6 @@
 """Check the interactive model in CPU MuJoCo without a display or weights."""
 
+import queue
 import unittest
 from unittest.mock import Mock, patch
 
@@ -8,6 +9,7 @@ import numpy as np
 
 from grasp.astar import clearance, plan, valid_goal
 from grasp.control import DT, Session
+from grasp.recording import Recording
 from grasp.scene import (
     BASKET,
     BOXES,
@@ -95,6 +97,55 @@ class GraspTest(unittest.TestCase):
             if self.session.ready:
                 return
         self.fail("未收到动作完成信号")
+
+    def test_navigation_waits_for_preview_and_commits_once(self):
+        s = self.session
+        self.wait_ready()
+        cmd = dict(action="nav", station="pick", expected_id=s.command_id)
+        preview = s.preview(**cmd)
+        for _ in range(60):
+            s.tick()
+        self.assertEqual(s.state()["agent_preview"]["id"], preview)
+        self.assertEqual(s.command_id, cmd["expected_id"])
+        self.assertEqual((s.mode, s.count), ("manual", 0))
+        self.assertIsNone(s.goal)
+        with self.assertRaisesRegex(ValueError, "不一致"):
+            s.command(**dict(cmd, station="place"), preview_id=preview)
+        s.command(**cmd, preview_id=preview)
+        self.assertIsNone(s.state()["agent_preview"])
+        self.assertEqual((s.mode, s.count), ("astar", 1))
+        with self.assertRaises(ValueError):
+            s.command(**cmd, preview_id=preview)
+        self.assertEqual(s.count, 1)
+
+    def test_stop_during_click_cancels_motion(self):
+        s = self.session
+        self.wait_ready()
+        cmd = dict(action="E", fine=True, expected_id=s.command_id)
+        preview = s.preview(**cmd)
+        s.command("stop")
+        self.wait_ready()
+        with self.assertRaisesRegex(ValueError, "接管"):
+            s.command(**cmd, preview_id=preview)
+        self.assertIsNone(s.agent_preview)
+        self.assertFalse(s.pending)
+        self.assertEqual(s.count, 0)
+
+    def test_recording_holds_initial_pose_during_preview(self):
+        rec = Recording(self.model)
+        rec.frames = queue.SimpleQueue()
+        rec.start_time = rec.error = None
+        rec.last_index = -1
+        initial = self.data.qpos.copy()
+        with patch("grasp.recording.time.monotonic", return_value=21.0):
+            rec.begin_action(self.data, preview_start=20.0)
+        self.data.qpos[0] += 0.01
+        with patch("grasp.recording.time.monotonic", return_value=21.05):
+            rec.sample(self.data)
+        index, pose, _ = rec.frames.get_nowait()
+        self.assertEqual(index, 25)
+        np.testing.assert_array_equal(pose, initial)
+        self.assertEqual(rec.frames.get_nowait()[0], 26)
 
     def test_receipt_and_external_takeover(self):
         s = self.session
