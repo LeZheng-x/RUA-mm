@@ -47,8 +47,8 @@ _TIP_FRAME_SUFFIX = {
 }
 
 # Symmetric ergonomic palm-down tabletop-ready pose for Marvin M6 (Stand-m6-zero-down, deg).
-# Both hands hover over the tabletop with palms facing straight down (-Z), fingers forward (+X), thumbs inward.
-HOME_LEFT_ARM_DEG = np.array([-4.58, -2.47, 91.90, -92.31, 87.60, 2.00, -6.80], dtype=np.float64)
+# Both hands hover wide over the tabletop at [0.05, ±0.26, 0.89] with palms facing down (-Z), fingers forward (+X).
+HOME_LEFT_ARM_DEG = np.array([-1.49, -7.18, 87.94, -96.49, 82.64, -1.22, -8.18], dtype=np.float64)
 HOME_RIGHT_ARM_DEG = HOME_LEFT_ARM_DEG * np.array([-1.0, 1.0, -1.0, 1.0, -1.0, 1.0, -1.0])
 
 # Wuji Hand 2 20-DoF open/close power-grasp synergy (5 fingers x 4 joints).

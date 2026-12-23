@@ -16,8 +16,8 @@ TABLE = (0.20, 0.0, 0.56, 1.10)  # (cx, cy, size_x, size_y)
 BOUNDS = (-0.20, -0.62, 0.54, 0.62)
 
 # Open-top blue tabletop basket dimensions (in metres).
-BASKET_INNER = (0.16, 0.16)
-BASKET_WALL = 0.012
+BASKET_INNER = (0.15, 0.15)
+BASKET_WALL = 0.010
 BASKET_FLOOR_THICKNESS = 0.008
 BASKET_DEPTH = 0.055
 
@@ -91,56 +91,56 @@ SCENES: tuple[SceneSpec, ...] = (
         name="单物入篮 · 橙色方块",
         instruction="使用右灵巧手抓取桌上的橙色小方块，抬起并放入蓝色篮子中。",
         preferred_arm="right",
-        objects=(ObjectSpec(slot=0, color="orange", xy=(0.12, -0.19), is_target=True),),
-        basket_xy=(0.22, -0.01),
+        objects=(ObjectSpec(slot=0, color="orange", xy=(0.09, -0.30), is_target=True),),
+        basket_xy=(0.22, 0.00),
     ),
     SceneSpec(
         id=2,
         name="单物入篮 · 蓝色方块",
         instruction="使用右灵巧手抓取桌上的蓝色小方块，抬起并放入蓝色篮子中。",
         preferred_arm="right",
-        objects=(ObjectSpec(slot=1, color="blue", xy=(0.12, -0.18), is_target=True),),
-        basket_xy=(0.23, 0.00),
+        objects=(ObjectSpec(slot=1, color="blue", xy=(0.10, -0.28), is_target=True),),
+        basket_xy=(0.22, 0.01),
     ),
     SceneSpec(
         id=3,
         name="左手入篮 · 绿色方块",
         instruction="使用左灵巧手抓取桌面左侧的绿色小方块，抬起并放入蓝色篮子中。",
         preferred_arm="left",
-        objects=(ObjectSpec(slot=0, color="green", xy=(0.12, 0.19), is_target=True),),
-        basket_xy=(0.22, 0.01),
+        objects=(ObjectSpec(slot=0, color="green", xy=(0.09, 0.30), is_target=True),),
+        basket_xy=(0.22, 0.00),
     ),
     SceneSpec(
         id=4,
         name="多物分拣入篮 · 红色方块",
-        instruction="桌上有三个小方块，请用右灵巧手抓取红色方块并放入蓝色篮子中。",
+        instruction="桌上有三个分散摆放的小方块，请用右灵巧手抓取红色方块并放入蓝色篮子中。",
         preferred_arm="right",
         objects=(
-            ObjectSpec(slot=0, color="red", xy=(0.11, -0.20), is_target=True),
-            ObjectSpec(slot=1, color="blue", xy=(0.10, -0.06), is_target=False),
-            ObjectSpec(slot=2, color="green", xy=(0.11, 0.18), is_target=False),
+            ObjectSpec(slot=0, color="red", xy=(0.09, -0.31), is_target=True),
+            ObjectSpec(slot=1, color="blue", xy=(0.05, -0.11), is_target=False),
+            ObjectSpec(slot=2, color="green", xy=(0.10, 0.29), is_target=False),
         ),
-        basket_xy=(0.24, 0.01),
+        basket_xy=(0.22, 0.02),
     ),
     SceneSpec(
         id=5,
         name="多物分拣入篮 · 蓝色方块",
-        instruction="桌上有三个小方块，请用左灵巧手抓取左侧的蓝色方块并放入蓝色篮子中。",
+        instruction="桌上有三个分散摆放的小方块，请用左灵巧手抓取左侧的蓝色方块并放入蓝色篮子中。",
         preferred_arm="left",
         objects=(
-            ObjectSpec(slot=1, color="blue", xy=(0.11, 0.20), is_target=True),
-            ObjectSpec(slot=0, color="orange", xy=(0.10, 0.06), is_target=False),
-            ObjectSpec(slot=2, color="yellow", xy=(0.11, -0.18), is_target=False),
+            ObjectSpec(slot=1, color="blue", xy=(0.09, 0.31), is_target=True),
+            ObjectSpec(slot=0, color="orange", xy=(0.05, 0.11), is_target=False),
+            ObjectSpec(slot=2, color="yellow", xy=(0.10, -0.29), is_target=False),
         ),
-        basket_xy=(0.24, -0.01),
+        basket_xy=(0.22, -0.02),
     ),
     SceneSpec(
         id=6,
         name="远距入篮 · 橙色方块",
         instruction="抓取右侧橙色小方块，越过篮沿并稳妥放入桌面远处的蓝色篮子中。",
         preferred_arm="right",
-        objects=(ObjectSpec(slot=0, color="orange", xy=(0.12, -0.20), is_target=True),),
-        basket_xy=(0.23, 0.00),
+        objects=(ObjectSpec(slot=0, color="orange", xy=(0.08, -0.33), is_target=True),),
+        basket_xy=(0.23, 0.02),
     ),
 )
 
@@ -277,8 +277,8 @@ def add_scene(spec: mujoco.MjSpec) -> None:
     world.add_geom(
         name="table_mat",
         type=mujoco.mjtGeom.mjGEOM_BOX,
-        pos=[tx - 0.02, ty, TOP + 0.0004],
-        size=[0.20, 0.36, 0.0004],
+        pos=[tx - 0.03, ty, TOP + 0.0004],
+        size=[0.22, 0.44, 0.0004],
         rgba=[0.92, 0.95, 0.94, 0.55],
         contype=0,
         conaffinity=0,

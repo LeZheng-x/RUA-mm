@@ -212,9 +212,9 @@ function drawScene() {
 
   // Subtle work mat area.
   const mat = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-  const [mx, my] = toSvg(tx - 0.02, ty);
+  const [mx, my] = toSvg(tx - 0.03, ty);
   for (const [k, v] of Object.entries({
-    x: mx - 36, y: my - 20, width: 72, height: 40, rx: 2,
+    x: mx - 44, y: my - 22, width: 88, height: 44, rx: 2,
     fill: "#f4f7f5", stroke: "#d4dedb", "stroke-width": 0.7,
   })) mat.setAttribute(k, v);
   $("tableLayer").append(mat);
