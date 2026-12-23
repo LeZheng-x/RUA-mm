@@ -1,14 +1,16 @@
-"""Dual-arm Cartesian IK and Wuji Hand 2 synergy controls for Marvin M6."""
+"""Dual-arm 6-DoF Cartesian IK and Wuji Hand 2 synergy controls for Marvin M6."""
 
 import glfw
 import mujoco
 import numpy as np
+from scipy.spatial.transform import Rotation
 
-from model import FINGER_NAMES, SIDES, hand_synergy
+from model import FINGER_NAMES, SIDES, hand_joint_names, hand_synergy, palm_body_name
 
 GUIDE = """RUA 双臂灵巧手键盘控制 | 点击仿真窗口，Tab 切换左/右臂，短按微调，长按连续移动
   切换手臂  Tab 左臂 / 右臂
   末端位移  E / C 前、后 (+X/-X)   A / D 左、右 (+Y/-Y)   Q / Z 上、下 (+Z/-Z)
+  末端旋转  T / Y 滚转 ±X          U / I 俯仰 ±Y          O / P 偏航 ±Z
   灵巧手    F 张开 / G 合拢
   控制      空格 保持当前姿态   Home 恢复初始姿态   F8 显示/隐藏提示"""
 
@@ -17,12 +19,13 @@ OVERLAY = (
     mujoco.mjtGridPos.mjGRID_TOPLEFT,
     (
         "Switch arm\nEE forward / back\nEE left / right\nEE up / down\n"
-        "Hand open / close\nHold / Reset\nKey guide"
+        "Roll / Pitch / Yaw\nHand open / close\nHold / Reset\nKey guide"
     ),
-    "Tab\nE / C\nA / D\nQ / Z\nF / G\nSpace / Home\nF8",
+    "Tab\nE / C\nA / D\nQ / Z\nT Y / U I / O P\nF / G\nSpace / Home\nF8",
 )
 
 TRANSLATE = [(ord(a), ord(b)) for a, b in ("EC", "AD", "QZ")]
+ROTATE = [(ord(a), ord(b)) for a, b in ("TY", "UI", "OP")]
 MODIFIERS = (
     glfw.KEY_LEFT_CONTROL,
     glfw.KEY_RIGHT_CONTROL,
@@ -33,7 +36,7 @@ MODIFIERS = (
     glfw.KEY_LEFT_SUPER,
     glfw.KEY_RIGHT_SUPER,
 )
-MOTION_KEYS = {key for pair in TRANSLATE for key in pair} | {ord("F"), ord("G")}
+MOTION_KEYS = {key for pair in (*TRANSLATE, *ROTATE) for key in pair} | {ord("F"), ord("G")}
 VIS_KEYS = {ord(key): i for i, (_, _, key) in enumerate(mujoco.mjVISSTRING) if key}
 
 
@@ -88,9 +91,10 @@ def axes(keys, pairs):
 
 
 class DualArmTeleop:
-    """7-DoF damped-least-squares EE displacement + 20-DoF Wuji Hand 2 synergy controller."""
+    """7-DoF damped-least-squares 6D EE IK + 20-DoF Wuji Hand 2 synergy controller."""
 
     EE_SPEED = 0.14  # m/s
+    EE_ROT_SPEED = 0.85  # rad/s
     HAND_SPEED = 1.4  # closure units/s (0 -> 1 in ~0.71s)
 
     def __init__(self, model: mujoco.MjModel):
@@ -103,7 +107,6 @@ class DualArmTeleop:
         self.sensors: dict[str, dict[str, int]] = {}
         self.closure = {"left": 0.0, "right": 0.0}
 
-        # Precompute home joint positions and desired palm orientations for orientation hold.
         home_data = mujoco.MjData(model)
         mujoco.mj_resetDataKeyframe(model, home_data, model.key("home").id)
         mujoco.mj_forward(model, home_data)
@@ -115,7 +118,7 @@ class DualArmTeleop:
             arm_dofs = model.jnt_dofadr[arm_jids]
             arm_qadr = model.jnt_qposadr[arm_jids]
             site_id = model.site(f"{side}_grasp").id
-            palm_id = model.body(f"{side}_palm_link").id
+            palm_id = model.body(palm_body_name(side)).id
 
             self.arms[side] = {
                 "act": arm_acts,
@@ -129,13 +132,7 @@ class DualArmTeleop:
                 "hi": model.actuator_ctrlrange[arm_acts, 1].copy(),
             }
 
-            hand_acts = np.array(
-                [
-                    model.actuator(f"{side}_finger{f}_joint{j}").id
-                    for f in range(1, 6)
-                    for j in range(1, 5)
-                ]
-            )
+            hand_acts = np.array([model.actuator(name).id for name in hand_joint_names(side)])
             self.hands[side] = {
                 "act": hand_acts,
                 "lo": model.actuator_ctrlrange[hand_acts, 0].copy(),
@@ -161,7 +158,6 @@ class DualArmTeleop:
         for side in SIDES:
             acts = self.hands[side]["act"]
             q = data.ctrl[acts]
-            # Average normalized progress over the primary flexion joints (fingers 2-5 joint1 & joint3).
             flex_idx = [4, 6, 8, 10, 12, 14, 16, 18]
             ratio = np.mean((q[flex_idx] - open_q[flex_idx]) / span[flex_idx])
             self.closure[side] = float(np.clip(ratio, 0.0, 1.0))
@@ -172,34 +168,40 @@ class DualArmTeleop:
         mujoco.mj_kinematics(self.model, self.target)
         return self.target.site(self.arms[side]["site"]).xpos.copy()
 
-    def move_ee(self, data: mujoco.MjData, side: str, velocity_xyz: np.ndarray, dt: float) -> None:
-        """Integrate world-frame EE translation while holding palm grasp orientation via 7-DoF IK."""
+    def ee_rpy_deg(self, data: mujoco.MjData, side: str) -> list[float]:
+        """Current palm orientation delta relative to home grasp posture, in world RPY degrees."""
+        info = self.arms[side]
+        R_cur = data.body(info["palm"]).xmat.reshape(3, 3)
+        R_rel = R_cur @ info["home_rot"].T
+        rpy = Rotation.from_matrix(R_rel).as_euler("xyz", degrees=True)
+        return [round(float(v), 1) for v in rpy]
+
+    def move_ee(
+        self,
+        data: mujoco.MjData,
+        side: str,
+        velocity_xyz: np.ndarray,
+        dt: float,
+        angular_rpy: np.ndarray | None = None,
+    ) -> None:
+        """Integrate world-frame 6D EE twist (translation + 3-axis rotation) via 7-DoF DLS IK."""
         info = self.arms[side]
         model, target = self.model, self.target
         target.qpos[self.qadr] = data.ctrl
         mujoco.mj_kinematics(model, target)
         mujoco.mj_comPos(model, target)
 
-        # Orientation restoration keeps fingers forward (+X), palm inward, thumb up (+Z).
-        R_cur = target.body(info["palm"]).xmat.reshape(3, 3)
-        R_err = info["home_rot"] @ R_cur.T
-        w_err = 0.5 * np.array(
-            [
-                R_err[2, 1] - R_err[1, 2],
-                R_err[0, 2] - R_err[2, 0],
-                R_err[1, 0] - R_err[0, 1],
-            ]
-        )
-        twist = np.r_[np.asarray(velocity_xyz, dtype=np.float64), 3.0 * w_err]
+        vel = np.asarray(velocity_xyz, dtype=np.float64)
+        rot = np.zeros(3, dtype=np.float64) if angular_rpy is None else np.asarray(angular_rpy, dtype=np.float64)
+        twist = np.r_[vel, rot]
 
         mujoco.mj_jacSite(model, target, self.jacp, self.jacr, info["site"])
         J = np.vstack([self.jacp[:, info["dofs"]], self.jacr[:, info["dofs"]]])
         Jpinv = J.T @ np.linalg.solve(J @ J.T + 0.03**2 * np.eye(6), np.eye(6))
-        null = (np.eye(7) - Jpinv @ J) @ (0.5 * (info["home_q"] - data.ctrl[info["act"]]))
+        null = (np.eye(7) - Jpinv @ J) @ (0.4 * (info["home_q"] - data.ctrl[info["act"]]))
         dq = Jpinv @ twist + null
         dq /= max(1.0, float(np.max(np.abs(dq))) / 1.8)
 
-        # Clip against joint limits without distorting motion direction.
         cur = data.ctrl[info["act"]]
         margin = 0.02
         lo, hi = info["lo"] + margin, info["hi"] - margin
@@ -245,12 +247,12 @@ class DualArmTeleop:
             return
 
         direction = axes(keys, TRANSLATE)
-        if direction.any():
-            self.move_ee(data, arm, direction * self.EE_SPEED, dt)
+        rotation = axes(keys, ROTATE)
+        if direction.any() or rotation.any():
+            self.move_ee(data, arm, direction * self.EE_SPEED, dt, rotation * self.EE_ROT_SPEED)
         grip = int(ord("G") in keys) - int(ord("F") in keys)
         if grip:
             self.set_hand_closure(data, arm, self.closure[arm] + grip * self.HAND_SPEED * dt)
 
 
-# Backward-compatible alias for viewer scripts.
 Teleop = DualArmTeleop

@@ -28,7 +28,7 @@ SIZE = (1280, 800)
 ARMS = ("left", "right")
 _prompted_key = None
 
-# Pure atomic action vocabulary: 6-direction EE displacement + Wuji Hand 2 open/close.
+# Pure atomic action vocabulary: 6-axis EE displacement/rotation + Wuji Hand 2 open/close.
 ACTIONS = {
     "forward": "末端前移 (+X)",
     "back": "末端后移 (-X)",
@@ -36,6 +36,12 @@ ACTIONS = {
     "right": "末端右移 (-Y)",
     "up": "末端上移 (+Z)",
     "down": "末端下移 (-Z)",
+    "roll_left": "左翻腕 (-X)",
+    "roll_right": "右翻腕 (+X)",
+    "pitch_up": "仰起 (-Y)",
+    "pitch_down": "俯下 (+Y)",
+    "yaw_left": "左摆 (+Z)",
+    "yaw_right": "右摆 (-Z)",
     "open": "灵巧手完全张开",
     "close": "灵巧手合拢抓取",
     "widen": "灵巧手张开一点",
@@ -43,7 +49,7 @@ ACTIONS = {
 }
 
 PROMPT = """你操控 Marvin M6 人形双臂 + 双 Wuji 2 代五指灵巧手，完成桌面物体抓取任务。
-每次收到的都是上一动作停稳后的控制台截图（包含头部全景、左腕视角、右腕视角、桌面俯视工作区、双臂末端 XYZ 坐标和五指触觉传感读数）。
+每次收到的都是上一动作停稳后的控制台截图（包含头部全景、左腕视角、右腕视角、桌面俯视工作区、双臂末端 XYZ/RPY 位姿和五指触觉传感读数）。
 历史按执行时间从早到晚排列。当前系统仅提供原子动作接口（无底层技能模型）。
 每轮只返回一个 JSON 对象，严格使用 {"arm":"right","action":"forward","fine":false} 这样的格式：
 - arm 只能是 "left" 或 "right"；
@@ -53,13 +59,13 @@ PROMPT = """你操控 Marvin M6 人形双臂 + 双 Wuji 2 代五指灵巧手，�
 
 坐标与动作约定（世界坐标系）：
 - +X 为向前（桌深方向），+Y 为向左，+Z 为向上。桌面高度 76 cm。
-- 末端位置 (ee.left / ee.right) 为手掌抓取中心坐标，手掌默认竖直朝向桌面中心、手指朝前。
-- fine=false 时：末端每步位移 3 cm，灵巧手 widen/narrow 变化 20%。
-- fine=true 时：末端每步位移 1 cm，灵巧手 widen/narrow 变化 5%。
+- 末端位置 (ee.left / ee.right) 为手掌抓取中心坐标，ee_rpy_deg 为相对初姿的滚转/俯仰/偏航角（度）。
+- fine=false 时：末端平移 3 cm、末端旋转 10°、灵巧手 widen/narrow 变化 20%。
+- fine=true 时：末端平移 1 cm、末端旋转 3°、灵巧手 widen/narrow 变化 5%。
 
 操作建议：
 1. 根据目标在桌面左右位置选择更近的一只手（左侧物体用 left，右侧物体用 right）。
-2. 先保持灵巧手张开，将所选灵巧手末端对准目标物体的 X、Y、Z 位置，使物体落入手掌与五指之间。
+2. 先保持灵巧手张开，结合平移与三轴旋转调整腕部姿态，将末端对准目标物体的 X、Y、Z 位置，使物体落入手掌与五指之间。
 3. 结合腕部相机与俯视图确认对准后，执行 close 合拢五指抓住物体，观察触觉读数与 held=true。
 4. 抓稳后连续执行 up 抬升物体至目标高度以上；若是搬运入托盘任务，抬升后平移到蓝色托盘上方再 open 放下。"""
 
@@ -342,6 +348,16 @@ def decide(observation, calls=None, *, on_prompt=None):
             # QwenCloud DashScope thinking mode streams reasoning_content + content via SSE.
             body["stream"] = True
             body["stream_options"] = {"include_usage": True}
+
+    if profile in ("deepseek", "deepseek_relay") and "flash" in model.lower():
+        raw_ds_thinking = os.getenv(
+            "DEEPSEEK_THINKING",
+            getattr(local_config, "DEEPSEEK_THINKING", "disabled"),
+        )
+        ds_thinking = str(raw_ds_thinking).strip().lower()
+        if ds_thinking not in ("disabled", "enabled"):
+            raise ValueError("DEEPSEEK_THINKING 请选择 disabled 或 enabled")
+        body["thinking"] = {"type": ds_thinking}
 
     correction = (
         '只返回一个可执行动作的 JSON，必须包含 "arm"（"left"或"right"）、'

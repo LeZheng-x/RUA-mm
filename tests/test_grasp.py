@@ -53,6 +53,10 @@ class TabletopGraspSessionTest(unittest.TestCase):
         self._run_until_ready(session)
         with self.assertRaisesRegex(ValueError, "fine=false"):
             session.preview("close", fine=True, arm="right", expected_id=session.command_id)
+        # 3-axis EE rotation executes cleanly and updates ee_rpy_deg.
+        session.command("yaw_left", fine=False, arm="right")
+        self._run_until_ready(session)
+        self.assertGreater(session.state()["ee_rpy_deg"]["right"][2], 5.0)
 
     def test_atomic_physics_grasp_and_lift_right_and_left(self):
         for scene_id, arm in ((1, "right"), (3, "left")):

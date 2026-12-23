@@ -121,6 +121,20 @@ class AgentTest(unittest.TestCase):
         self.assertNotIn("response_format", sent)
         self.assertEqual(summarize(calls)["total_tokens"], 690)
 
+    @patch.dict(os.environ, RUA_PROFILE="deepseek", DEEPSEEK_API_KEY="sk-ds-test", clear=True)
+    @patch.object(relay, "local_config", SimpleNamespace())
+    @patch("grasp_agent.relay.post")
+    def test_deepseek_defaults_thinking_disabled_for_low_latency(self, post):
+        obs = {"image": make_png_b64(), "state": sample_frame(0), "history": []}
+        action = {"arm": "right", "action": "roll_left", "fine": False}
+        post.return_value = {"choices": [{"message": {"content": json.dumps(action)}}]}
+        self.assertEqual(relay.decide(obs), action)
+        body = post.call_args.args[1]
+        self.assertEqual(body["thinking"], {"type": "disabled"})
+        os.environ["DEEPSEEK_THINKING"] = "enabled"
+        relay.decide(obs)
+        self.assertEqual(post.call_args.args[1]["thinking"], {"type": "enabled"})
+
     @patch.dict(os.environ, clear=True)
     def test_provider_switch_keeps_keys_separate(self):
         local = Mock(
@@ -165,6 +179,12 @@ class AgentTest(unittest.TestCase):
         self.assertNotIn("widen", actions["right"])
         self.assertIn("close", actions["right"])
         self.assertIn("forward", actions["right"])
+        for rot in ("roll_left", "roll_right", "pitch_up", "pitch_down", "yaw_left", "yaw_right"):
+            self.assertIn(rot, actions["right"])
+        self.assertEqual(
+            relay.validate({"arm": "right", "action": "yaw_left", "fine": True}, actions),
+            {"arm": "right", "action": "yaw_left", "fine": True},
+        )
         self.assertEqual(
             relay.validate({"arm": "right", "action": "close", "fine": False}, actions),
             {"arm": "right", "action": "close", "fine": False},

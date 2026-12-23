@@ -1,4 +1,4 @@
-"""Contact-based tabletop dexterous grasping evaluation for Marvin M6 + Wuji Hand 2."""
+"""Contact-based tabletop dexterous grasping evaluation for Marvin M6 + Official Wuji Hand 2."""
 
 import mujoco
 import numpy as np
@@ -11,10 +11,27 @@ from grasp.scene import (
     TRAY_INNER,
     SceneSpec,
 )
-from model import SIDES
+from model import SIDE_PREFIX, SIDES
 
 LIFT_THRESHOLD = 0.08  # 8 cm above tabletop start height
 STABLE_DURATION = 0.5  # seconds of steady hold / tray rest required
+
+_FINGER_TOKENS = (
+    (1, "thumb"),
+    (2, "index_finger"),
+    (3, "middle_finger"),
+    (4, "ring_finger"),
+    (5, "pinky"),
+)
+_PALM_TOKENS = (
+    "wrist",
+    "mount",
+    "palm_cover",
+    "midpalm_cover",
+    "thenar_cover",
+    "hypothenar_cover",
+    "adductor_pollicis_cover",
+)
 
 
 class TabletopGrasp:
@@ -28,33 +45,34 @@ class TabletopGrasp:
             for name in ("floor", "table_top", "table_leg0", "table_leg1", "table_leg2", "table_leg3")
         }
 
-        # Separate non-hand arm links (for hard collision checks) from hand contact bodies.
         self.arm_bodies = set()
         self.hand_bodies = {side: set() for side in SIDES}
         self.thumb_bodies = {side: set() for side in SIDES}
         self.other_finger_bodies = {side: set() for side in SIDES}
-        self.palm_bodies = {}
+        self.palm_bodies = {side: set() for side in SIDES}
+        self.body_finger: dict[int, tuple[str, int]] = {}
 
         for b_id in range(1, model.nbody):
             name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, b_id) or ""
-            if name.startswith("left_"):
-                self.hand_bodies["left"].add(b_id)
-                if name == "left_palm_link":
-                    self.palm_bodies["left"] = b_id
-                elif name.startswith("left_finger1_"):
-                    self.thumb_bodies["left"].add(b_id)
-                elif name.startswith("left_finger"):
-                    self.other_finger_bodies["left"].add(b_id)
-            elif name.startswith("right_"):
-                self.hand_bodies["right"].add(b_id)
-                if name == "right_palm_link":
-                    self.palm_bodies["right"] = b_id
-                elif name.startswith("right_finger1_"):
-                    self.thumb_bodies["right"].add(b_id)
-                elif name.startswith("right_finger"):
-                    self.other_finger_bodies["right"].add(b_id)
-            elif name.startswith(("Link1_", "Link2_", "Link3_", "Link4_", "Link5_", "Link6_", "Link7_")):
+            if name.startswith(("Link1_", "Link2_", "Link3_", "Link4_", "Link5_", "Link6_", "Link7_")):
                 self.arm_bodies.add(b_id)
+                continue
+            for side in SIDES:
+                p = SIDE_PREFIX[side] + "_"
+                if not name.startswith(p):
+                    continue
+                suffix = name[len(p):]
+                self.hand_bodies[side].add(b_id)
+                if any(tok in suffix for tok in _PALM_TOKENS):
+                    self.palm_bodies[side].add(b_id)
+                for f_idx, f_tok in _FINGER_TOKENS:
+                    if suffix.startswith(f_tok):
+                        self.body_finger[b_id] = (side, f_idx)
+                        if f_idx == 1:
+                            self.thumb_bodies[side].add(b_id)
+                        else:
+                            self.other_finger_bodies[side].add(b_id)
+                        break
 
         self.tray_floor = model.geom("tray_floor").id
         self.configure(scene)
@@ -92,13 +110,6 @@ class TabletopGrasp:
                 return True
         return False
 
-    def _finger_index(self, body_id: int, side: str) -> int | None:
-        name = mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_BODY, body_id) or ""
-        prefix = f"{side}_finger"
-        if name.startswith(prefix):
-            return int(name[len(prefix)])
-        return None
-
     def update(self, data: mujoco.MjData) -> None:
         contacts = set()
         for i in range(data.ncon):
@@ -115,14 +126,15 @@ class TabletopGrasp:
 
         for side in SIDES:
             fingers = {
-                idx
+                f_idx
                 for b in contact_bodies
-                if (idx := self._finger_index(b, side)) is not None
+                if (entry := self.body_finger.get(b)) is not None and entry[0] == side
+                for f_idx in (entry[1],)
             }
             self.contact_fingers[side] = len(fingers)
             has_thumb = bool(contact_bodies & self.thumb_bodies[side])
             has_other = bool(contact_bodies & self.other_finger_bodies[side])
-            has_palm = self.palm_bodies[side] in contact_bodies
+            has_palm = bool(contact_bodies & self.palm_bodies[side])
             # Opposing dexterous grasp: thumb + finger, OR palm + >=2 fingers, OR >=3 fingers.
             if (has_thumb and has_other) or (has_palm and len(fingers) >= 2) or len(fingers) >= 3:
                 self.held = True
@@ -138,7 +150,6 @@ class TabletopGrasp:
         if self.held and lift_height >= LIFT_THRESHOLD:
             self.lifted = True
 
-        # Check if object fell off the table.
         tx, ty, tw, td = TABLE
         off_table = (
             obj.xpos[2] < TOP - 0.12
@@ -148,7 +159,6 @@ class TabletopGrasp:
         if off_table and not self.success:
             self.dropped = True
 
-        # Check tabletop tray placement for "place" tasks.
         self.inside_tray = False
         if self.scene.tray_xy is not None:
             tray_pos = np.array([self.scene.tray_xy[0], self.scene.tray_xy[1], TOP + 0.008])
@@ -167,7 +177,6 @@ class TabletopGrasp:
                 and lin_speed < 0.04
             )
         else:
-            # Place task: object lifted, placed inside tray, released, and resting on tray floor.
             goal_met = (
                 self.lifted
                 and self.inside_tray

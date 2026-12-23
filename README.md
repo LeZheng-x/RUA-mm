@@ -4,11 +4,11 @@ Marvin M6 人形双臂 + 双 Wuji 2 代五指灵巧手（20-DoF × 2）桌面物
 
 ## 核心特性
 
-- **机器人本体**：本地内置 [Marvin M6 双臂 URDF 与网格](robot/marvin_m6/urdf/Stand-m6-zero-down.urdf)（左/右各 7-DoF），双腕挂载左/右 **Wuji Hand 2** 五指灵巧手（各 20-DoF，共 54 自由度执行器），全部资产均采用仓库相对路径。
+- **机器人本体**：本地内置 [Marvin M6 双臂 URDF 与网格](robot/marvin_m6/urdf/Stand-m6-zero-down.urdf)（左/右各 7-DoF），双腕挂载官方 [wuji-description Wuji Hand 2](robot/wuji_hand2/mjcf/right_with_cover.xml) 五指灵巧手（带软胶包覆外壳与真实 CAD 碰撞网格，各 20-DoF，共 54 路执行器），全部资产均实体拷贝在仓库内并采用相对路径。
 - **多路传感器**：
   - 3 路实时 RGB 相机：`head_rgb`（头部全景）、`left_wrist_rgb`（左腕近景）、`right_wrist_rgb`（右腕近景）。
   - 12 路实时 MuJoCo 触觉传感（左右手各 5 指尖 + 手掌 `touch` 传感器）。
-  - 双臂末端 3D 位姿、五指张开度、桌面 2D 工作区俯视地图。
+  - 双臂末端 6D 位姿（XYZ + RPY 姿态角）、五指张开度、桌面 2D 工作区俯视地图。
 - **桌面抓取 Benchmark 场景（1–6）**：
   1. `单物抓取 · 橙色圆柱`
   2. `单物抓取 · 蓝色方块`
@@ -16,7 +16,7 @@ Marvin M6 人形双臂 + 双 Wuji 2 代五指灵巧手（20-DoF × 2）桌面物
   4. `多物分拣 · 抓取红色圆柱`
   5. `多物分拣 · 抓取蓝色方块`
   6. `桌面搬运 · 放入蓝色托盘`
-- **纯原子动作接口（无 S0 模型）**：仅暴露双臂末端执行器 6 方向位移（`forward` / `back` / `left` / `right` / `up` / `down`）与灵巧手开合（`open` / `close` / `widen` / `narrow`），格式统一为：
+- **纯原子动作接口（无 S0 模型）**：仅暴露双臂末端执行器 6 方向位移（`forward` / `back` / `left` / `right` / `up` / `down`）、三轴旋转（`roll_left` / `roll_right` / `pitch_up` / `pitch_down` / `yaw_left` / `yaw_right`）与灵巧手开合（`open` / `close` / `widen` / `narrow`），格式统一为：
   ```json
   {"arm": "right", "action": "forward", "fine": false}
   ```
@@ -79,6 +79,9 @@ RUA_PROFILE=qwen4 rl/.venv/bin/python -m grasp --agent_auto
 | `E` / `C` | 末端前移 (+X) / 后移 (-X) |
 | `A` / `D` | 末端左移 (+Y) / 右移 (-Y) |
 | `Q` / `Z` | 末端上移 (+Z) / 下移 (-Z) |
+| `T` / `Y` | 末端右翻腕 (+X) / 左翻腕 (-X) |
+| `U` / `I` | 末端俯下 (+Y) / 仰起 (-Y) |
+| `O` / `P` | 末端左摆 (+Z) / 右摆 (-Z) |
 | `F` / `G` | Wuji 2 代灵巧手完全张开 / 合拢抓取 |
 | `空格` | 停止并保持当前位姿 |
 | `Home` | 重置场景 |

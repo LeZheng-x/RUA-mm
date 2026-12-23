@@ -84,6 +84,7 @@
               <span class="contactPill" id="contactLeft">0 指接触</span>
             </div>
             <div class="eeRow">末端 XYZ <code id="eeTextLeft">—</code></div>
+            <div class="eeRow">姿态 RPY <code id="rpyTextLeft">—</code></div>
             <div class="barRow">
               <span>张开度</span>
               <div class="barTrack"><div class="barFill" id="openBarLeft"></div></div>
@@ -97,6 +98,7 @@
               <span class="contactPill" id="contactRight">0 指接触</span>
             </div>
             <div class="eeRow">末端 XYZ <code id="eeTextRight">—</code></div>
+            <div class="eeRow">姿态 RPY <code id="rpyTextRight">—</code></div>
             <div class="barRow">
               <span>张开度</span>
               <div class="barTrack"><div class="barFill right" id="openBarRight"></div></div>
@@ -118,8 +120,8 @@
       <button id="armRight" role="tab" aria-pressed="true">右臂 (R)<kbd>Tab</kbd></button>
     </div>
     <div class="steps" role="group" aria-label="步长档位">
-      <button id="normal" aria-pressed="true">标准 · 3 cm / 20%</button>
-      <button id="fine" aria-pressed="false">微调 · 1 cm / 5%</button>
+      <button id="normal" aria-pressed="true">标准 · 3cm / 10° / 20%</button>
+      <button id="fine" aria-pressed="false">微调 · 1cm / 3° / 5%</button>
     </div>
     <div id="controls"></div>
     <button data-action="stop" class="stop"><span></span>停止并保持<kbd>空格</kbd></button>

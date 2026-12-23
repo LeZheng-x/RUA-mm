@@ -14,6 +14,9 @@ const KEYMAP = {
   e: "forward", c: "back",
   a: "left", d: "right",
   q: "up", z: "down",
+  t: "roll_right", y: "roll_left",
+  u: "pitch_down", i: "pitch_up",
+  o: "yaw_left", p: "yaw_right",
   f: "open", g: "close",
   " ": "stop", Home: "reset",
 };
@@ -23,6 +26,11 @@ const GROUPS = [
     ["forward", "前移 +X", "↑", "E"], ["back", "后移 -X", "↓", "C"],
     ["left", "左移 +Y", "←", "A"], ["right", "右移 -Y", "→", "D"],
     ["up", "上移 +Z", "⇡", "Q"], ["down", "下移 -Z", "⇣", "Z"],
+  ]],
+  ["末端执行器旋转", "10°", "3°", [
+    ["yaw_left", "左摆 +Z", "↶", "O"], ["yaw_right", "右摆 -Z", "↷", "P"],
+    ["pitch_up", "仰起 -Y", "⤴", "I"], ["pitch_down", "俯下 +Y", "⤵", "U"],
+    ["roll_left", "左翻腕 -X", "⟲", "Y"], ["roll_right", "右翻腕 +X", "⟳", "T"],
   ]],
   ["Wuji 2 代灵巧手开合", "20%", "5%", [
     ["open", "完全张开", "↔", "F"], ["close", "合拢抓取", "⇥", "G"],
@@ -279,6 +287,10 @@ function updateSensors(s) {
     const [x, y, z] = s.ee[side];
     $("eeText" + tag).textContent =
       (x * 100).toFixed(1) + ", " + (y * 100).toFixed(1) + ", " + (z * 100).toFixed(1) + " cm";
+    if (s.ee_rpy_deg && s.ee_rpy_deg[side]) {
+      const [r, p, yw] = s.ee_rpy_deg[side];
+      $("rpyText" + tag).textContent = r.toFixed(0) + "°, " + p.toFixed(0) + "°, " + yw.toFixed(0) + "°";
+    }
     const hand = s.hand[side];
     $("openBar" + tag).style.width = hand.open_pct + "%";
     $("openText" + tag).textContent = Math.round(hand.open_pct) + "%";

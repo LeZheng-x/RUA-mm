@@ -33,6 +33,7 @@ def summary(frame):
             side: [round(v * 100.0, 1) for v in frame["ee"][side]]
             for side in ("left", "right")
         },
+        "ee_rpy_deg": frame.get("ee_rpy_deg"),
         "hand": frame["hand"],
         "tactile": frame["tactile"],
         "lift_cm": frame.get("lift_cm", 0.0),
@@ -97,11 +98,11 @@ class Console:
                     id => $(id).complete && $(id).naturalWidth))
                     return false;
                 const {command_id, scene_id, scene_name, task_type, instruction, target_label,
-                       task_status, phase, active_arm, ee, hand, tactile, lift_cm, lift_goal_cm,
-                       held, held_by, lifted, in_tray, message, count} = current;
+                       task_status, phase, active_arm, ee, ee_rpy_deg, hand, tactile, lift_cm,
+                       lift_goal_cm, held, held_by, lifted, in_tray, message, count} = current;
                 return {command_id, scene_id, scene_name, task_type, instruction, target_label,
-                        task_status, phase, active_arm, ee, hand, tactile, lift_cm, lift_goal_cm,
-                        held, held_by, lifted, in_tray, message, count,
+                        task_status, phase, active_arm, ee, ee_rpy_deg, hand, tactile, lift_cm,
+                        lift_goal_cm, held, held_by, lifted, in_tray, message, count,
                         hint: $('hint').textContent};
             }""",
             arg=[previous, expected],
@@ -185,6 +186,7 @@ def run_steps(console, decide, limit, stats):
         observation = console.observe(frame, history)
         before = len(stats.calls)
         started = monotonic()
+        print(f"#{step} 正在请求模型决策 …", flush=True)
         try:
             decision = relay.validate(
                 decide(observation), relay.available(observation["state"])

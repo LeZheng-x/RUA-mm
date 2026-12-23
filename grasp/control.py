@@ -1,7 +1,7 @@
-"""Atomic dual-arm end-effector displacement and Wuji Hand 2 open/close control session."""
+"""Atomic dual-arm 6D end-effector (translation + 3-axis rotation) and Wuji Hand 2 control session."""
 
 from collections import deque
-from math import ceil
+from math import ceil, radians
 from uuid import uuid4
 
 import mujoco
@@ -25,9 +25,22 @@ EE_DIRECTIONS = {
 }
 EE_STEP = {False: 0.03, True: 0.01}  # 3 cm standard, 1 cm fine
 
+# World-frame atomic 3-axis EE rotations (Roll around X, Pitch around Y, Yaw around Z).
+EE_ROTATIONS = {
+    "roll_right": np.array([1.0, 0.0, 0.0]),
+    "roll_left": np.array([-1.0, 0.0, 0.0]),
+    "pitch_down": np.array([0.0, 1.0, 0.0]),
+    "pitch_up": np.array([0.0, -1.0, 0.0]),
+    "yaw_left": np.array([0.0, 0.0, 1.0]),
+    "yaw_right": np.array([0.0, 0.0, -1.0]),
+}
+EE_ROT_STEP = {False: radians(10.0), True: radians(3.0)}  # 10 deg standard, 3 deg fine
+
 # Atomic Wuji Hand 2 closure commands (0.0 = fully open, 1.0 = fully closed).
 HAND_ACTIONS = ("open", "close", "widen", "narrow")
 HAND_STEP = {False: 0.20, True: 0.05}  # 20% standard, 5% fine
+
+ATOMIC_ACTIONS = set(EE_DIRECTIONS) | set(EE_ROTATIONS) | set(HAND_ACTIONS)
 
 
 class Session:
@@ -65,7 +78,6 @@ class Session:
     def stop(self, message: str = "已停止"):
         self.pending.clear()
         self.mode = "manual"
-        # Hold arms at current joints without releasing current Wuji Hand 2 grasp preload.
         for side in SIDES:
             acts = self.teleop.arms[side]["act"]
             qadr = self.teleop.arms[side]["qadr"]
@@ -99,7 +111,7 @@ class Session:
                 expected_id: str, agent_model: str | None = None) -> str:
         """Publish a display-only click animation sequence without moving the robot."""
         self._check_agent(expected_id)
-        if action not in EE_DIRECTIONS and action not in HAND_ACTIONS:
+        if action not in ATOMIC_ACTIONS:
             raise ValueError("没有对应的原子动作按钮")
         chosen_arm = self._validate_arm(arm)
         if action in ("open", "close") and fine:
@@ -118,7 +130,7 @@ class Session:
                 agent_model: str | None = None, preview_id: str | None = None) -> str:
         if expected_id is not None or preview_id is not None:
             self._check_agent(expected_id)
-        chosen_arm = self._validate_arm(arm) if (action in EE_DIRECTIONS or action in HAND_ACTIONS) else None
+        chosen_arm = self._validate_arm(arm) if action in ATOMIC_ACTIONS else None
         if preview_id is not None:
             preview = self.agent_preview
             if not preview or preview["id"] != preview_id:
@@ -150,7 +162,7 @@ class Session:
         if action == "stop":
             self.stop("已停止")
             return
-        if action in EE_DIRECTIONS or action in HAND_ACTIONS:
+        if action in ATOMIC_ACTIONS:
             self.fault = None
             self.active_arm = arm
             if len(self.pending) >= 150:
@@ -160,7 +172,13 @@ class Session:
                 duration = dist / self.teleop.EE_SPEED
                 ticks = max(1, ceil(duration / DT))
                 vel = EE_DIRECTIONS[action] * (dist / (ticks * DT))
-                self.pending.extend([("ee", arm, vel)] * ticks)
+                self.pending.extend([("ee", arm, vel, None)] * ticks)
+            elif action in EE_ROTATIONS:
+                angle = EE_ROT_STEP[fine]
+                duration = angle / self.teleop.EE_ROT_SPEED
+                ticks = max(1, ceil(duration / DT))
+                rot = EE_ROTATIONS[action] * (angle / (ticks * DT))
+                self.pending.extend([("ee", arm, np.zeros(3), rot)] * ticks)
             else:
                 self.pending.append(("hand", arm, action, fine))
             self.message = f"{'左臂' if arm == 'left' else '右臂'}执行动作"
@@ -191,8 +209,8 @@ class Session:
 
         self.pending.popleft()
         if item[0] == "ee":
-            _, arm, vel = item
-            self.teleop.move_ee(self.data, arm, vel, DT)
+            _, arm, vel, rot = item
+            self.teleop.move_ee(self.data, arm, vel, DT, rot)
         elif item[0] == "hand_step":
             _, arm, closure = item
             self.teleop.set_hand_closure(self.data, arm, closure)
@@ -219,7 +237,6 @@ class Session:
             self.release_until = float(d.time) + 1.2
         if self.task.dropped and not self.fault:
             self._fail("目标物体掉落桌面，请重置场景", "Failed")
-        # Check whether arms + fingers are settled.
         arm_and_hand_vel = float(np.max(np.abs(d.qvel[:54])))
         if not self.pending and arm_and_hand_vel < 0.05:
             self.quiet_ticks += 1
@@ -271,6 +288,10 @@ class Session:
             "active_arm": self.active_arm,
             "ee": {
                 side: [round(float(v), 4) for v in d.site(f"{side}_grasp").xpos]
+                for side in SIDES
+            },
+            "ee_rpy_deg": {
+                side: self.teleop.ee_rpy_deg(d, side)
                 for side in SIDES
             },
             "hand": {

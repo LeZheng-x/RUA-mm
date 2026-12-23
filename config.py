@@ -8,7 +8,7 @@
 # "deepseek"         deepseek-flash     DeepSeek 官方直连
 # "deepseek_relay"   deepseek-flash     中转站
 # 各服务的地址、模型名和密钥保存在 grasp_agent/local_config.py（Git 忽略）。
-ACTIVE_PROFILE = "qwen4"
+ACTIVE_PROFILE = "deepseek"
 
 # 每个任务最多执行的智能体原子动作数（末端位移或灵巧手开合）。模型重试不计步。
 AGENT_MAX_STEPS = 40
