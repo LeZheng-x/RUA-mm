@@ -1,14 +1,13 @@
-"""Integration tests using the real robot and MID-360 scan data."""
+"""Simulation tests for Marvin M6 dual-arm + Dual Wuji Hand 2 + sensors."""
 
 import unittest
 
-import glfw
 import mujoco
 import numpy as np
 
-from controls import Teleop
-from model import SITE, build_model
-from simulate import Mid360
+from controls import DualArmTeleop
+from grasp.scene import SCENES, set_layout
+from model import CAMERAS, FINGER_NAMES, MARVIN_DIR, SIDES, build_model
 
 
 class SimulationTest(unittest.TestCase):
@@ -19,91 +18,73 @@ class SimulationTest(unittest.TestCase):
     def setUp(self):
         self.data = mujoco.MjData(self.model)
         mujoco.mj_resetDataKeyframe(self.model, self.data, self.model.key("home").id)
+        set_layout(self.model, self.data, 1)
         mujoco.mj_forward(self.model, self.data)
+        self.teleop = DualArmTeleop(self.model)
 
-    def test_mount_follows_base(self):
-        site = self.data.site(SITE)
-        np.testing.assert_allclose(site.xpos, [0.21, 0, 0.17])
-        self.assertLess(site.xmat[8], -0.999)
-        self.data.joint("base_x").qpos[0] = 0.4
-        self.data.joint("base_y").qpos[0] = -0.3
-        self.data.joint("base_z").qpos[0] = np.pi / 2
+    def test_robot_assets_are_local_copies_not_symlinks(self):
+        self.assertTrue(MARVIN_DIR.is_dir())
+        self.assertFalse(MARVIN_DIR.is_symlink())
+        for path in MARVIN_DIR.rglob("*"):
+            self.assertFalse(path.is_symlink(), f"Unexpected symlink: {path}")
+
+    def test_dual_arm_and_wuji_hand2_structure(self):
+        # 14 Marvin arm actuators + 40 Wuji Hand 2 finger actuators = 54.
+        self.assertEqual(self.model.nu, 54)
+        # 3 RGB cameras: head + left wrist + right wrist.
+        for cam in CAMERAS:
+            self.assertGreaterEqual(self.model.camera(cam).id, 0)
+        # 12 tactile touch sensors: 5 fingertips + palm per hand.
+        for side in SIDES:
+            for fname in (*FINGER_NAMES, "palm"):
+                self.assertGreaterEqual(self.model.sensor(f"{side}_{fname}_touch").id, 0)
+
+    def test_symmetric_home_pose_over_tabletop(self):
+        left_ee = self.data.site("left_grasp").xpos
+        right_ee = self.data.site("right_grasp").xpos
+        self.assertAlmostEqual(left_ee[0], right_ee[0], places=3)
+        self.assertAlmostEqual(left_ee[1], -right_ee[1], places=3)
+        self.assertAlmostEqual(left_ee[2], right_ee[2], places=3)
+        self.assertGreater(left_ee[1], 0.20)
+        self.assertGreater(left_ee[2], 0.80)
+
+    def test_ee_displacement_and_orientation_hold(self):
+        start_r = self.data.site("right_grasp").xpos.copy()
+        start_rot = self.data.body("right_palm_link").xmat.reshape(3, 3).copy()
+        for _ in range(25):
+            self.teleop.move_ee(self.data, "right", np.array([0.12, 0.0, 0.0]), 0.02)
+            mujoco.mj_step(self.model, self.data, nstep=10)
+        for _ in range(15):
+            mujoco.mj_step(self.model, self.data, nstep=10)
         mujoco.mj_forward(self.model, self.data)
-        np.testing.assert_allclose(site.xpos, [0.4, -0.09, 0.17], atol=1e-7)
-        np.testing.assert_allclose(site.xmat.reshape(3, 3)[:, 1], [-1, 0, 0], atol=1e-7)
+        end_r = self.data.site("right_grasp").xpos
+        end_rot = self.data.body("right_palm_link").xmat.reshape(3, 3)
+        self.assertGreater(end_r[0] - start_r[0], 0.04)
+        self.assertLess(abs(end_r[1] - start_r[1]), 0.015)
+        # Palm orientation remains closely aligned with natural horizontal grasp orientation.
+        cos_sim = np.trace(start_rot.T @ end_rot) / 3.0
+        self.assertGreater(cos_sim, 0.96)
 
-    def test_returns_on_known_surfaces(self):
-        sensor = Mid360(self.model)
-        first = sensor.scan(self.data)
-        self.assertEqual(len(first.valid), 24000)
-        self.assertTrue(np.isnan(first.ranges[~first.valid]).all())
-        distances = np.linalg.norm(first.xyz_lidar, axis=1)
-        np.testing.assert_allclose(distances, first.ranges[first.valid], rtol=1e-6)
-        self.assertTrue(((0.1 <= distances) & (distances <= 200)).all())
-        x, y, z = first.xyz_world.T
-        self.assertGreater(np.count_nonzero(np.abs(z) < 1e-5), 1000)
-        front = (np.abs(x - 1.2) < 1e-5) & (np.abs(y) < 0.35) & (z > 0.01)
-        self.assertGreater(np.count_nonzero(front), 100)
-        second = sensor.scan(self.data)
-        self.assertFalse(np.array_equal(first.valid, second.valid))
-
-    def test_controls_hold_pose_and_move_base(self):
-        initial = self.data.qpos.copy()
-        mujoco.mj_step(self.model, self.data, nstep=500)
-        np.testing.assert_allclose(self.data.qpos, initial, atol=1e-5)
-        self.data.actuator("base_x").ctrl[0] = 0.3
-        mujoco.mj_step(self.model, self.data, nstep=1000)
+    def test_wuji_hand2_open_close_synergy(self):
+        self.teleop.set_hand_closure(self.data, "left", 1.0)
+        self.teleop.set_hand_closure(self.data, "right", 0.5)
+        self.assertAlmostEqual(self.teleop.closure["left"], 1.0)
+        self.assertAlmostEqual(self.teleop.closure["right"], 0.5)
+        for _ in range(30):
+            mujoco.mj_step(self.model, self.data, nstep=10)
         mujoco.mj_forward(self.model, self.data)
-        np.testing.assert_allclose(self.data.site(SITE).xpos, [0.51, 0, 0.17], atol=0.002)
+        # Closed hand thumb-to-index distance is much smaller than open hand.
+        lt = self.data.body("left_finger1_link4").xpos
+        li = self.data.body("left_finger2_link4").xpos
+        self.assertLess(np.linalg.norm(lt - li), 0.05)
 
-    def test_drive_in_chassis_frame_and_hold(self):
-        control = Teleop(self.model)
-        data = self.data
-        data.joint("base_z").qpos[0] = data.actuator("base_z").ctrl[0] = np.pi / 2
-        mujoco.mj_forward(self.model, data)
-        control.update(data, {glfw.KEY_UP, glfw.KEY_LEFT}, None, 0.1)
-        self.assertAlmostEqual(data.ctrl[0], 0)
-        self.assertGreater(data.ctrl[1], 0)
-        self.assertGreater(data.ctrl[2], np.pi / 2)
-        command = data.ctrl.copy()
-        control.update(data, set(), None, 0.1)
-        np.testing.assert_array_equal(data.ctrl, command)
-        control.update(data, set(), glfw.KEY_SPACE, 0.1)
-        np.testing.assert_allclose(data.ctrl, data.qpos)
-        data.time = 3
-        control.update(data, set(), glfw.KEY_HOME, 0.1)
-        np.testing.assert_allclose(data.qpos, self.model.key("home").qpos)
-        self.assertEqual(data.time, 3)
+    def test_all_benchmark_scenes_load_cleanly(self):
+        for spec in SCENES:
+            mujoco.mj_resetDataKeyframe(self.model, self.data, self.model.key("home").id)
+            set_layout(self.model, self.data, spec.id)
+            mujoco.mj_forward(self.model, self.data)
+            self.assertEqual(self.data.ncon, 0, f"Initial contact in scene {spec.id}")
 
-    def test_gripper_moves_in_base_frame_after_turn(self):
-        control = Teleop(self.model)
-        data = self.data
-        data.joint("base_z").qpos[0] = data.actuator("base_z").ctrl[0] = np.pi / 2
-        mujoco.mj_forward(self.model, data)
-        tip = data.body("gripper")
-        start = tip.xpos.copy()
-        for _ in range(20):
-            control.update(data, {ord("E")}, None, 0.02)
-            mujoco.mj_step(self.model, data, nstep=10)
-        mujoco.mj_step(self.model, data, nstep=500)
-        mujoco.mj_forward(self.model, data)
-        np.testing.assert_allclose(tip.xpos - start, [0, 0.048, 0], atol=0.01)
-        np.testing.assert_allclose(data.ctrl[:3], [0, 0, np.pi / 2])
 
-    def test_gripper_roll_and_joint_limits(self):
-        control = Teleop(self.model)
-        data = self.data
-        tip = data.body("gripper")
-        start = tip.xpos.copy()
-        for _ in range(20):
-            control.update(data, {ord("T")}, None, 0.02)
-            mujoco.mj_step(self.model, data, nstep=10)
-        mujoco.mj_step(self.model, data, nstep=500)
-        mujoco.mj_forward(self.model, data)
-        self.assertGreater(tip.xmat.reshape(3, 3)[2, 1], 0.2)
-        np.testing.assert_allclose(tip.xpos, start, atol=0.01)
-        for _ in range(300):
-            control.update(data, {glfw.KEY_UP, ord("T")}, None, 0.1)
-        low, high = self.model.actuator_ctrlrange.T
-        self.assertTrue(np.all((data.ctrl >= low) & (data.ctrl <= high)))
-        self.assertAlmostEqual(data.actuator("base_x").ctrl[0], 5)
+if __name__ == "__main__":
+    unittest.main()

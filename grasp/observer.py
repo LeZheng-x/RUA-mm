@@ -1,4 +1,4 @@
-"""Read-only third-person view of the live grasp session."""
+"""Read-only third-person MuJoCo viewer for the Marvin M6 tabletop grasp session."""
 
 import sys
 from contextlib import contextmanager
@@ -19,20 +19,15 @@ def observe(session, enabled):
         yield None
         return
 
-    # The passive viewer can write back perturbations and UI edits on sync.
-    # Isolate those edits and copy the current physics state in one direction.
     model = copy(session.model)
     data = mujoco.MjData(model)
     mujoco.mj_copyData(data, model, session.data)
-    previous = data.qpos[:2].copy()
-    follow = True
     recenter = False
 
     def on_key(key):
-        nonlocal follow, recenter
+        nonlocal recenter
         if key == glfw.KEY_F8:
-            follow = not follow
-            recenter = follow
+            recenter = True
 
     with open_viewer(model, data, key_callback=on_key) as window:
         def sync():
@@ -41,13 +36,9 @@ def observe(session, enabled):
                 return
             with window.lock():
                 mujoco.mj_copyData(data, model, session.data)
-                xy = data.qpos[:2]
                 if recenter:
-                    default_camera(window.cam, xy)
+                    default_camera(window.cam)
                     recenter = False
-                elif follow and window.cam.type == mujoco.mjtCamera.mjCAMERA_FREE:
-                    window.cam.lookat[:2] += xy - previous
-                previous[:] = xy
             window.sync()
 
         yield sync

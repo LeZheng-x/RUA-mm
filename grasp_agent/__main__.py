@@ -13,7 +13,6 @@ from pathlib import Path
 from time import monotonic
 
 import config
-from rl.grasp.skill import Target
 
 from . import relay
 from .stats import RunStats
@@ -21,38 +20,35 @@ from .video import ActionVideos
 
 
 def summary(frame):
-    state = {
-        k: frame[k]
-        for k in (
-            "scene_id",
-            "task_status",
-            "phase",
-            "held",
-            "lifted",
-            "in_basket",
-            "mode",
-            "message",
-            "count",
-            "station",
-            "planner",
-        )
+    return {
+        "scene_id": frame["scene_id"],
+        "scene_name": frame.get("scene_name"),
+        "task_type": frame.get("task_type"),
+        "instruction": frame.get("instruction"),
+        "target_label": frame.get("target_label"),
+        "task_status": frame["task_status"],
+        "phase": frame["phase"],
+        "active_arm": frame.get("active_arm"),
+        "ee_cm": {
+            side: [round(v * 100.0, 1) for v in frame["ee"][side]]
+            for side in ("left", "right")
+        },
+        "hand": frame["hand"],
+        "tactile": frame["tactile"],
+        "lift_cm": frame.get("lift_cm", 0.0),
+        "lift_goal_cm": frame.get("lift_goal_cm", 8.0),
+        "held": frame["held"],
+        "held_by": frame.get("held_by"),
+        "lifted": frame["lifted"],
+        "in_tray": frame.get("in_tray", False),
+        "message": frame["message"],
+        "count": frame["count"],
+        "hint": frame["hint"],
     }
-    state["height_cm"] = round(frame["height"] * 100, 1)
-    state["gap_cm"] = round(frame["gap"] * 100, 1)
-    state["hint"] = frame["hint"]
-    if frame.get("grasp_mode") == "s0":
-        for key in (
-            "grasp_mode", "grasp_ready", "release_aligned", "arm_recovery_pending",
-            "arm_recovering",
-        ):
-            state[key] = frame[key]
-        if frame.get("target") is not None:
-            state["target"] = frame["target"]
-    return state
 
 
 class Console:
-    def __init__(self, page, port, planner, timeout):
+    def __init__(self, page, port, timeout):
         self.page = page
         self.timeout = timeout * 1000
         self.url = f"http://127.0.0.1:{port}"
@@ -63,16 +59,11 @@ class Console:
         page.wait_for_function("Boolean(current)", timeout=10000)
         if not page.evaluate("Boolean(current.command_id)"):
             raise RuntimeError("控制台缺少动作回执，请重启新版 python -m grasp")
-        # The first /frame after an idle period may be the cached pre-reset frame.
         page.wait_for_function(
             "t => current.time !== t", arg=page.evaluate("current.time"), timeout=10000
         )
-        if planner == "nav" and not page.evaluate("current.nav != null"):
-            raise RuntimeError("没有 Nav 权重，请使用 auto 或 astar")
-        page.evaluate("planner => $('planner').value = planner", planner)
 
     def set_model(self, name):
-        # Paint before the first screencast frame, before /command reaches the simulator.
         if isinstance(name, str) and name and name != self.agent_model:
             self.agent_model = name
             self.page.evaluate("name => showAgentModel(name)", name)
@@ -84,7 +75,6 @@ class Console:
 
     @cached_property
     def directory(self):
-        # A separate relay identifies its model in the first decision response.
         model = re.sub(r"[^\w.-]+", "_", self.agent_model or "").strip("._")[:80] or "unknown"
         parent = Path("output/grasp_agent") / model
         if parent.is_symlink():
@@ -95,8 +85,6 @@ class Console:
         return directory
 
     def complete(self, previous=None, expected=None):
-        # Ignore frames already in flight when the server acknowledged this command.
-        # A different command ID means a human or another client took over.
         handle = self.page.wait_for_function(
             """([previous, expected]) => {
                 if (document.querySelector('.offline')) throw Error('仿真连接中断');
@@ -105,17 +93,15 @@ class Console:
                 const terminal = ['Success', 'Failed', 'Collision'].includes(current.task_status);
                 if (!terminal && !current.ready) return false;
                 if (document.querySelector('.agent-pointer')) return false;
-                if (!['front_rgb','wrist_rgb'].every(id => $(id).complete && $(id).naturalWidth))
+                if (!['head_rgb','left_wrist_rgb','right_wrist_rgb'].every(
+                    id => $(id).complete && $(id).naturalWidth))
                     return false;
-                const {command_id, scene_id, task_status, phase, held, lifted, in_basket,
-                       mode, message, count, station, planner, tip, gap} = current;
-                return {command_id, scene_id, task_status, phase, held, lifted, in_basket,
-                        mode, message, count, station, planner, height: tip[2], gap,
-                        grasp_mode: current.grasp_mode, grasp_ready: current.grasp_ready,
-                        release_aligned: current.release_aligned,
-                        arm_recovery_pending: current.arm_recovery_pending,
-                        arm_recovering: current.arm_recovering,
-                        target: current.target, target_label: current.target_label,
+                const {command_id, scene_id, scene_name, task_type, instruction, target_label,
+                       task_status, phase, active_arm, ee, hand, tactile, lift_cm, lift_goal_cm,
+                       held, held_by, lifted, in_tray, message, count} = current;
+                return {command_id, scene_id, scene_name, task_type, instruction, target_label,
+                        task_status, phase, active_arm, ee, hand, tactile, lift_cm, lift_goal_cm,
+                        held, held_by, lifted, in_tray, message, count,
                         hint: $('hint').textContent};
             }""",
             arg=[previous, expected],
@@ -128,7 +114,6 @@ class Console:
 
     def observe(self, frame, history):
         image = self.page.screenshot(type="png", scale="css")
-        # No comparison of pixels or camera motion. Only use a current stable observation.
         valid = self.page.evaluate(
             """frame => current.command_id === frame.command_id && current.ready &&
                 current.phase === frame.phase && current.task_status === frame.task_status &&
@@ -150,17 +135,16 @@ class Console:
             return self._execute(cmd)
 
     def _submit(self, path, cmd):
-        response = self.page.request.post(
-            self.url + path, data=cmd, timeout=10000
-        )
-        if (path == "/preview" and not response.ok
-                and "application/json" not in response.headers.get("content-type", "")):
+        response = self.page.request.post(self.url + path, data=cmd, timeout=10000)
+        if (
+            path == "/preview"
+            and not response.ok
+            and "application/json" not in response.headers.get("content-type", "")
+        ):
             raise RuntimeError("控制台不支持点击预览，请重启新版 python -m grasp")
         result = response.json()
         if not response.ok or result.get("error"):
-            raise RuntimeError(
-                result.get("error") or f"指令提交失败 HTTP {response.status}"
-            )
+            raise RuntimeError(result.get("error") or f"指令提交失败 HTTP {response.status}")
         return result
 
     def _execute(self, cmd):
@@ -173,7 +157,8 @@ class Console:
                 if (!current || current.command_id !== expected) throw Error('外部指令已接管');
                 return current.agent_preview?.id === id && completedPreview === id;
             }""",
-            arg=[preview, cmd["expected_id"]], timeout=10000,
+            arg=[preview, cmd["expected_id"]],
+            timeout=10000,
         ).dispose()
         result = self._submit("/command", {**cmd, "preview_id": preview})
         frame = self.complete(cmd["expected_id"], result["command_id"])
@@ -182,15 +167,15 @@ class Console:
         return frame
 
 
-def run(console, decide, planner, limit, stats=None):
+def run(console, decide, limit, stats=None):
     stats = stats or RunStats()
     try:
-        return run_steps(console, decide, planner, limit, stats)
+        return run_steps(console, decide, limit, stats)
     finally:
         stats.save(console.directory, console.agent_model)
 
 
-def run_steps(console, decide, planner, limit, stats):
+def run_steps(console, decide, limit, stats):
     history = deque(maxlen=5)
     frame = console.complete()
     stats.scene_id = frame["scene_id"]
@@ -210,18 +195,25 @@ def run_steps(console, decide, planner, limit, stats):
             images = console.directory / "observations"
             images.mkdir(exist_ok=True)
             (images / f"{step:04}.png").write_bytes(base64.b64decode(observation["image"]))
-        cmd = relay.command(decision, planner, frame["command_id"])
-        label = (
-            f"S0 抓取{Target.parse(decision['target']).label}" if decision["action"] == "grasp"
-            else relay.ACTIONS[decision["action"]][1]
+        cmd = relay.command(decision, frame["command_id"])
+        arm_zh = "左臂" if decision["arm"] == "left" else "右臂"
+        label = relay.ACTIONS[decision["action"]]
+        print(
+            f"#{step} {arm_zh} · {label} {'微调' if decision.get('fine') else ''} …",
+            flush=True,
         )
-        print(f"#{step} {label} {'微调' if decision.get('fine') else ''} …", flush=True)
         frame = console.execute(cmd, step)
         stats.steps = step
         state = summary(frame)
         outcome = {
-            k: state[k]
-            for k in ("task_status", "phase", "held", "height_cm", "gap_cm", "message")
+            "task_status": state["task_status"],
+            "phase": state["phase"],
+            "held": state["held"],
+            "held_by": state["held_by"],
+            "lift_cm": state["lift_cm"],
+            "ee_cm": state["ee_cm"][decision["arm"]],
+            "open_pct": state["hand"][decision["arm"]]["open_pct"],
+            "message": state["message"],
         }
         history.append({**decision, "result": outcome})
         calls = stats.calls[before:]
@@ -231,6 +223,7 @@ def run_steps(console, decide, planner, limit, stats):
             "status": state["task_status"],
             "phase": state["phase"],
             "held": state["held"],
+            "lift_cm": state["lift_cm"],
             "inference_seconds": round(inference, 3),
         }
         if calls and all("total_tokens" in call for call in calls):
@@ -240,7 +233,7 @@ def run_steps(console, decide, planner, limit, stats):
         with (console.directory / "actions.jsonl").open("a", encoding="utf-8") as log:
             log.write(json.dumps(record, ensure_ascii=False) + "\n")
         print(
-            f"  {state['task_status']} · {state['message']} · 末端 {state['height_cm']} cm",
+            f"  {state['task_status']} · {state['message']} · 抬升 {state['lift_cm']} cm",
             flush=True,
         )
     status = frame["task_status"]
@@ -249,7 +242,7 @@ def run_steps(console, decide, planner, limit, stats):
     )
     if status == "Success":
         console.page.screenshot(path=console.directory / "success.png")
-        return f"Success · {frame.get('target_label', '圆柱')}已放稳"
+        return f"Success · {frame.get('target_label', '目标物体')}抓取完成"
     if status in ("Failed", "Collision"):
         raise RuntimeError(f"{status} · {frame['message']}")
     raise RuntimeError(f"已完成 {limit} 步，达到本次上限")
@@ -263,10 +256,9 @@ def main():
     parser.add_argument(
         "--relay", help="本地决策接口，例如 http://127.0.0.1:8766/decide"
     )
-    parser.add_argument("--planner", choices=["auto", "astar", "nav"], default="astar")
     parser.add_argument(
         "--max-steps", type=int, default=config.AGENT_MAX_STEPS,
-        help="每个任务最多执行的智能体动作数，默认 %(default)s 步",
+        help="每个任务最多执行的智能体原子动作数，默认 %(default)s 步",
     )
     parser.add_argument("--timeout", type=int, default=150, help="单步等待完成超时秒数")
     parser.add_argument("--show", action="store_true", help="显示浏览器窗口")
@@ -278,9 +270,7 @@ def main():
     if args.max_steps < 1 or args.timeout < 1:
         parser.error("步数和超时必须大于 0")
     if args.ask_key and (args.relay or args.snapshot):
-        parser.error(
-            "--ask-key 仅用于直接调用模型。使用 --relay 时请在中转进程中设置密钥"
-        )
+        parser.error("--ask-key 仅用于直接调用模型。使用 --relay 时请在中转进程中设置密钥")
     try:
         if args.ask_key:
             relay.prompt_key()
@@ -288,20 +278,18 @@ def main():
             print(f"决策模型 · {relay.settings()[1]}", flush=True)
         with sync_playwright() as p:
             browser = p.chromium.launch(
-                executable_path=shutil.which("google-chrome")
-                or shutil.which("chromium"),
+                executable_path=shutil.which("google-chrome") or shutil.which("chromium"),
                 headless=not args.show,
             )
             context = console = None
             try:
                 width, height = relay.SIZE
-                size = {"width": width, "height": height}
                 context = browser.new_context(
-                    viewport=size,
+                    viewport={"width": width, "height": height},
                     device_scale_factor=1,
                 )
                 page = context.new_page()
-                console = Console(page, args.port, args.planner, args.timeout)
+                console = Console(page, args.port, args.timeout)
                 if not args.relay or args.snapshot:
                     console.set_model(relay.model_config()[-1])
                 if args.snapshot:
@@ -330,7 +318,7 @@ def main():
                         )
                     return relay.decide(observation, stats.calls, on_prompt=log_prompt)
 
-                print(run(console, decide, args.planner, args.max_steps, stats))
+                print(run(console, decide, args.max_steps, stats))
             finally:
                 try:
                     if context:

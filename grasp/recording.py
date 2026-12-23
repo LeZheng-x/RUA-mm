@@ -1,4 +1,4 @@
-"""Render the live simulation in a separate GL context without blocking control."""
+"""Render the live Marvin M6 tabletop simulation in a separate GL context."""
 
 import queue
 import re
@@ -24,7 +24,6 @@ class Recording:
         self.run_id = None
 
     def start(self, run_id):
-        # Accept exactly one model directory plus a timestamp, or an older client ID.
         if not isinstance(run_id, str) or not re.fullmatch(
             r"(?:[\w-][\w.-]{0,79}/)?[0-9]{8}-[0-9]{6}-[0-9]{6}", run_id
         ):
@@ -54,8 +53,6 @@ class Recording:
             if self.frames is not None and self.start_time is None:
                 self.first_index = self.last_index + 1
                 self.start_time = preview_start if preview_start is not None else time.monotonic()
-        # The encoder repeats this pre-motion pose through the click sequence.
-        # Sampling before the first tick keeps both views on the same timeline.
         self.sample(data)
 
     def pause(self, run_id):
@@ -70,7 +67,6 @@ class Recording:
             return self.last_index - self.first_index + 1
 
     def sample(self, data):
-        # Only the simulation thread reads live MuJoCo state. Queue small pose snapshots.
         if self.frames is None or self.start_time is None:
             return
         with self.lock:
@@ -108,6 +104,7 @@ class Recording:
             data = mujoco.MjData(model)
             camera = mujoco.MjvCamera()
             mujoco.mjv_defaultCamera(camera)
+            default_camera(camera)
             command = [
                 get_ffmpeg_exe(), "-nostdin", "-loglevel", "error", "-n",
                 "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{SIZE[0]}x{SIZE[1]}",
@@ -121,11 +118,10 @@ class Recording:
             ):
                 last = -1
                 while sample is not None:
-                    index, qpos, obstacles = sample
+                    index, qpos, mocap_pos = sample
                     data.qpos[:] = qpos
-                    data.mocap_pos[:] = obstacles
+                    data.mocap_pos[:] = mocap_pos
                     mujoco.mj_forward(model, data)
-                    default_camera(camera, qpos[:2])
                     renderer.update_scene(data, camera=camera)
                     pixels = renderer.render().tobytes()
                     for _ in range(index - last):

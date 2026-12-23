@@ -3,103 +3,126 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>RUA · 抓取入篮</title>
+  <title>RUA · Marvin 双臂灵巧手桌面抓取</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/style.css">
   <script defer src="/app.js"></script>
 </head>
 <body>
 <header>
-  <div class="brand"><svg width="34" height="36" viewBox="0 0 36 38" fill="none" stroke="currentColor" stroke-width="3.3" stroke-linejoin="round"><path d="M18 3 33 11.5 18 20 3 11.5Z M3 12v15l15 8.5L33 27v-9l-9 5M18 20v15"/></svg>RUA</div>
-  <div class="title"><h1>抓取入篮</h1></div>
+  <div class="brand">
+    <svg width="30" height="32" viewBox="0 0 36 38" fill="none" stroke="currentColor" stroke-width="3.3" stroke-linejoin="round">
+      <path d="M18 3 33 11.5 18 20 3 11.5Z M3 12v15l15 8.5L33 27v-9l-9 5M18 20v15"/>
+    </svg>RUA
+  </div>
+  <div class="title"><h1>Marvin 双臂 · Wuji Hand 2</h1></div>
   <label class="sceneLabel">场景 <select id="scene" aria-label="场景" title="切换场景会重置当前回合"></select></label>
-  <div class="taskLabel">当前状态 <strong id="phase" role="status">Pick</strong></div>
+  <div class="taskLabel">状态 <strong id="phase" role="status">Grasp</strong></div>
   <div class="agentLabel" hidden>Agent <strong id="agentModel"></strong></div>
   <div class="live"><i></i><span id="status">连接仿真</span></div>
-  <div class="counter"><span>操作</span> <b id="count">0</b></div>
-  <button data-action="reset" class="reset"><span>↺</span> 重置场景</button>
+  <div class="counter"><span>步数</span> <b id="count">0</b></div>
+  <button data-action="reset" class="reset"><span>↺</span> 重置</button>
 </header>
 <main>
   <div class="workspace">
     <div id="feeds">
-      <button class="feed" aria-label="放大底盘前视画面">
-        <img id="front_rgb" alt="底盘相机">
-        <span>底盘前视</span><em>01</em>
+      <button class="feed" aria-label="放大头部全景相机">
+        <img id="head_rgb" alt="头部全景相机">
+        <span>头部全景</span><em>CAM 01</em>
       </button>
-      <button class="feed" aria-label="放大腕部画面">
-        <img id="wrist_rgb" alt="腕部相机">
-        <span>腕部视角</span><em>02</em>
+      <button class="feed" aria-label="放大左腕相机">
+        <img id="left_wrist_rgb" alt="左腕相机">
+        <span>左腕视角</span><em>CAM 02</em>
+      </button>
+      <button class="feed" aria-label="放大右腕相机">
+        <img id="right_wrist_rgb" alt="右腕相机">
+        <span>右腕视角</span><em>CAM 03</em>
       </button>
     </div>
-    <section class="navigation">
+    <section class="telemetry">
       <div class="plan">
         <div class="heading">
-          <h2>俯视地图</h2>
-          <div class="legend"><span>底盘</span><span id="targetLegend">圆柱</span><span>篮子</span><span>停靠点</span></div>
+          <h2>桌面工作区俯视图</h2>
+          <div class="legend">
+            <span class="lg-left">左手 L</span>
+            <span class="lg-right">右手 R</span>
+            <span class="lg-target">目标物</span>
+            <span class="lg-tray">托盘</span>
+          </div>
         </div>
-        <svg id="map" role="img" aria-label="俯视地图，点击空地设置导航目标">
+        <svg id="map" role="img" aria-label="桌面双臂灵巧手俯视图">
           <defs>
-            <pattern id="grid" patternUnits="userSpaceOnUse" width="50" height="50">
-              <path d="M50 0H0V50" stroke="#d0dedc" stroke-width="1.7" fill="none"/>
+            <pattern id="grid" patternUnits="userSpaceOnUse" width="10" height="10">
+              <path d="M10 0H0V10" stroke="#d5e2df" stroke-width="0.45" fill="none"/>
             </pattern>
           </defs>
           <rect id="gridArea" fill="url(#grid)"/>
-          <g id="blocks"></g>
-          <polyline id="path" fill="none" stroke="#08766c" stroke-width="4" stroke-dasharray="9 6"/>
-          <g id="basket"></g>
-          <g id="dock"><g id="dockShape"><circle r="19" stroke="#188780" fill="#e3f5ef" stroke-dasharray="6 4" stroke-width="2.5"/><circle r="4" fill="#188780"/></g></g>
-          <use href="#dockShape" id="placeDock"/>
-          <g id="goal"><circle r="22" stroke="#08766c" stroke-width="3" fill="#119989" fill-opacity=".13"/><path d="M-11 0H11M0 -11V11" stroke="#08766c" stroke-width="3"/></g>
-          <g id="object"><circle r="11" fill="#e66920" stroke="white" stroke-width="3"/></g>
-          <g id="base">
-            <path d="M0 0 103 -60 103 60Z" fill="#18a59a" opacity=".12"/>
-            <rect x="-34" y="-28" width="68" height="56" rx="11" fill="#075e59" stroke="#fff" stroke-width="3"/>
-            <path d="M-10 -14 19 0 -10 14 -5 0Z" fill="white"/>
+          <g id="tableLayer"></g>
+          <g id="trayLayer"></g>
+          <g id="objectsLayer"></g>
+          <g id="eeLeft" class="ee-marker">
+            <circle r="3.4" fill="#0b7a72" stroke="#fff" stroke-width="0.9"/>
+            <text y="1.3" text-anchor="middle" font-size="3.6" font-weight="700" fill="#fff">L</text>
           </g>
-          <g id="tip"><circle r="5.5" fill="#0fa894" stroke="#fff" stroke-width="2"/></g>
+          <g id="eeRight" class="ee-marker">
+            <circle r="3.4" fill="#2c5aa0" stroke="#fff" stroke-width="0.9"/>
+            <text y="1.3" text-anchor="middle" font-size="3.6" font-weight="700" fill="#fff">R</text>
+          </g>
         </svg>
+        <div class="axisNote">坐标方向：+X 向前（桌深） · +Y 向左 · +Z 向上</div>
       </div>
-      <div class="route">
-        <div class="heading"><h2>点选导航</h2><select aria-label="导航方式" id="planner"><option value="astar" selected>A*</option><option value="auto" id="model">自动 · Nav → A*</option><option value="nav">Nav</option></select></div>
-        <p id="hint">夹起橙色圆柱，放入蓝色篮子。</p>
-        <div class="metric">目标距离 <b id="distance">—</b></div>
-        <div class="metric">末端高度 <b id="height">—</b></div>
-        <div class="routeActions">
-          <div id="stations">
-            <button id="choose" aria-pressed="true">抓取停靠点</button>
-            <button id="place" aria-pressed="false">放置停靠点</button>
+      <div class="sensors">
+        <div class="heading">
+          <h2>传感器与任务状态</h2>
+          <span class="liftBadge">抬升 <b id="liftVal">0.0</b> / <span id="liftGoal">8.0</span> cm</span>
+        </div>
+        <p id="hint">使用双臂末端位移与 Wuji 2 代灵巧手开合抓取目标物体。</p>
+        <div class="handCards">
+          <div class="handCard" id="cardLeft" data-side="left">
+            <div class="cardHead">
+              <strong>左臂 · 左灵巧手 (L)</strong>
+              <span class="contactPill" id="contactLeft">0 指接触</span>
+            </div>
+            <div class="eeRow">末端 XYZ <code id="eeTextLeft">—</code></div>
+            <div class="barRow">
+              <span>张开度</span>
+              <div class="barTrack"><div class="barFill" id="openBarLeft"></div></div>
+              <b id="openTextLeft">100%</b>
+            </div>
+            <div class="tactileGrid" id="tactileLeft"></div>
           </div>
-          <button id="go" class="primary" disabled>开始导航 <span>→</span></button>
+          <div class="handCard" id="cardRight" data-side="right">
+            <div class="cardHead">
+              <strong>右臂 · 右灵巧手 (R)</strong>
+              <span class="contactPill" id="contactRight">0 指接触</span>
+            </div>
+            <div class="eeRow">末端 XYZ <code id="eeTextRight">—</code></div>
+            <div class="barRow">
+              <span>张开度</span>
+              <div class="barTrack"><div class="barFill right" id="openBarRight"></div></div>
+              <b id="openTextRight">100%</b>
+            </div>
+            <div class="tactileGrid" id="tactileRight"></div>
+          </div>
         </div>
       </div>
     </section>
   </div>
   <section class="panel">
     <div class="heading">
-      <h2>动作控制</h2>
+      <h2>原子动作控制</h2>
+      <small>无 S0 · 纯原子接口</small>
     </div>
-    <div class="controlTabs" role="tablist" aria-label="控制界面">
-      <button id="directTab" role="tab" aria-controls="directPanel" aria-pressed="true">逐步控制</button>
-      <button id="s0Tab" role="tab" aria-controls="s0Panel" aria-pressed="false">S0 闭环抓取</button>
+    <div class="armTabs" role="tablist" aria-label="选择活动手臂">
+      <button id="armLeft" role="tab" aria-pressed="false">左臂 (L)<kbd>Tab</kbd></button>
+      <button id="armRight" role="tab" aria-pressed="true">右臂 (R)<kbd>Tab</kbd></button>
     </div>
-    <div id="directPanel" role="tabpanel" aria-labelledby="directTab">
-      <div class="steps"><button aria-pressed="true" id="normal">标准</button><button aria-pressed="false" id="fine">微调</button></div>
-      <div id="controls"></div>
-      <button data-action="stop" class="stop"><span></span>停止并保持<kbd>空格</kbd></button>
+    <div class="steps" role="group" aria-label="步长档位">
+      <button id="normal" aria-pressed="true">标准 · 3 cm / 20%</button>
+      <button id="fine" aria-pressed="false">微调 · 1 cm / 5%</button>
     </div>
-    <div id="s0Panel" role="tabpanel" aria-labelledby="s0Tab" hidden>
-      <div class="s0Target"><span>语义目标</span><strong id="s0TargetLabel">—</strong></div>
-      <ol class="s0Stages">
-        <li id="s0StageNav">S2 导航至抓取桌</li>
-        <li id="s0StageGrasp">S0 视觉伺服抓取</li>
-        <li id="s0StageCarry">S2 搬运至放置篮</li>
-        <li id="s0StagePlace">S2 对准并放置</li>
-      </ol>
-      <p id="s0Message">S2 负责导航与放置，S0 根据两路 RGB 画面完成桌前对准、夹持和抬升。</p>
-      <button id="s0Start" class="primary" disabled>等待到达抓取停靠点</button>
-      <p id="s0Unavailable" hidden>当前会话未启用 S0。将 config.py 中的 AGENT_GRASP_MODE 设为 "s0" 后重启仿真。</p>
-      <button data-action="stop" class="stop"><span></span>停止并保持<kbd>空格</kbd></button>
-    </div>
+    <div id="controls"></div>
+    <button data-action="stop" class="stop"><span></span>停止并保持<kbd>空格</kbd></button>
   </section>
 </main>
 <div id="toast" role="alert" hidden></div>
