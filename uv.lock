@@ -92,33 +92,6 @@ wheels = [
 ]
 
 [[package]]
-name = "geopt"
-version = "0.1.0"
-source = { virtual = "." }
-dependencies = [
-    { name = "glfw" },
-    { name = "mujoco" },
-    { name = "mujoco-lidar" },
-    { name = "numpy" },
-    { name = "pycollada" },
-    { name = "pyyaml" },
-    { name = "tensorboard" },
-    { name = "trimesh" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "glfw", specifier = ">=2.7" },
-    { name = "mujoco", specifier = ">=3.5,<4" },
-    { name = "mujoco-lidar", specifier = "==0.3.5" },
-    { name = "numpy", specifier = ">=2" },
-    { name = "pycollada", specifier = ">=0.9" },
-    { name = "pyyaml", specifier = ">=6.0.5" },
-    { name = "tensorboard", specifier = ">=2.22.0" },
-    { name = "trimesh", specifier = ">=4.5" },
-]
-
-[[package]]
 name = "glfw"
 version = "2.11.1"
 source = { registry = "https://pypi.org/simple" }
@@ -490,6 +463,33 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/ec/ef/c46463fc0c9f89e5e68d7de1f9e374cf6ee727026cf6dc45f64b2dec69e8/pyyaml-6.0.5-cp312-cp312-win32.whl", hash = "sha256:bc89cfde795ecb6a2dc2486697f0efe0a96a8aef48af2787edf1aec31ad399cf", size = 141211, upload-time = "2026-12-15T00:31:47.342Z" },
     { url = "https://files.pythonhosted.org/packages/53/e8/1f393fa258c0f26d284e8d511b928106754871d2b62a1bb3365aaf220540/pyyaml-6.0.5-cp312-cp312-win_amd64.whl", hash = "sha256:f570b8a68c24563f835c398a63114daabc93edac6d96500018bf944ebe6b3e17", size = 154977, upload-time = "2026-12-15T00:31:48.311Z" },
     { url = "https://files.pythonhosted.org/packages/e5/85/e71f0f51dd4fb3583203932ce0c31a203a5f48cfd7056b329073eddf208e/pyyaml-6.0.5-cp312-cp312-win_arm64.whl", hash = "sha256:56b07bdc81243a3e010d92823d95058b5a87f8cb145b226b7c0485bce44fae35", size = 147741, upload-time = "2026-12-15T00:31:49.302Z" },
+]
+
+[[package]]
+name = "rua"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "glfw" },
+    { name = "mujoco" },
+    { name = "mujoco-lidar" },
+    { name = "numpy" },
+    { name = "pycollada" },
+    { name = "pyyaml" },
+    { name = "tensorboard" },
+    { name = "trimesh" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "glfw", specifier = ">=2.7" },
+    { name = "mujoco", specifier = ">=3.5,<4" },
+    { name = "mujoco-lidar", specifier = "==0.3.5" },
+    { name = "numpy", specifier = ">=2" },
+    { name = "pycollada", specifier = ">=0.9" },
+    { name = "pyyaml", specifier = ">=6.0.5" },
+    { name = "tensorboard", specifier = ">=2.22.0" },
+    { name = "trimesh", specifier = ">=4.5" },
 ]
 
 [[package]]

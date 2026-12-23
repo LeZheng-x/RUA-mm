@@ -1,11 +1,11 @@
-# GeoPT 全身控制与导航
+# RUA 全身控制与导航
 
 在项目根目录运行。原生键盘演示使用根目录的 `.venv`，抓取控制台和训练共用 `rl/.venv`。强化学习使用独立的 `rl/.venv`，锁定 mjlab 1.6.1、MuJoCo 和 MuJoCo-Warp 3.11.0、CUDA 13.0 版 PyTorch 2.11。首次启动 Warp 会缓存编译后的内核。
 
 直接用 YAML 启动。项目根目录里的 `train.py` 会通过 uv 选择训练环境。
 
 ```bash
-cd /home/moqi/mycodes/GeoPT
+cd /home/moqi/mycodes/RUA
 ./train.py -- configs/navigation.yaml
 ```
 
@@ -16,7 +16,7 @@ cd /home/moqi/mycodes/GeoPT
 另开终端查看 [TensorBoard](http://localhost:6006)。
 
 ```bash
-cd /home/moqi/mycodes/GeoPT
+cd /home/moqi/mycodes/RUA
 rl/.venv/bin/tensorboard --logdir runs --port 6006
 ```
 

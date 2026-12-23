@@ -184,7 +184,7 @@ def run(server, session, *, viewer, agent_auto=False):
         server.scene = json.dumps(scene_info(session.scene_id)).encode()
         server.last_view = 0
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        print(f"GeoPT  http://127.0.0.1:{server.server_port}", flush=True)
+        print(f"RUA  http://127.0.0.1:{server.server_port}", flush=True)
         if sync_viewer:
             print("第三视角 · 左键旋转，右键平移，滚轮缩放，F8 切换跟随底盘", flush=True)
         try:

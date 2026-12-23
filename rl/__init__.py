@@ -1,1 +1,1 @@
-"""GeoPT whole-body control tasks."""
+"""RUA whole-body control tasks."""

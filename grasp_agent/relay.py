@@ -1,4 +1,4 @@
-"""One screenshot and recent results in, one validated GeoPT action out."""
+"""One screenshot and recent results in, one validated RUA action out."""
 
 import argparse
 import base64
@@ -52,7 +52,7 @@ ACTIONS = {
     "narrow": ("narrow", "收紧一点"),
 }
 
-PROMPT = """你操控 GeoPT 仿真机器人，将抓取桌上的橙色圆柱放进蓝篮。
+PROMPT = """你操控 RUA 仿真机器人，将抓取桌上的橙色圆柱放进蓝篮。
 每次收到的都是动作已完成且机器人停稳后的控制台截图。历史按执行时间从早到晚排列。
 只从本轮 actions 选择一个实际动作。返回 JSON，严格使用 {"action":"lower","fine":false} 这样的格式。
 不要输出解释、坐标、等待、检查、计划或多步动作。导航、停稳和成功判定由程序负责。
@@ -77,7 +77,7 @@ def system_prompt(state):
         for k, v in (("cylinder", "圆柱体"), ("box", "长方体"))
         if k in SHAPES
     )
-    return f"""你操控 GeoPT 仿真机器人完成桌面分拣入篮任务。
+    return f"""你操控 RUA 仿真机器人完成桌面分拣入篮任务。
 抓取桌上有三个物体，其中两个物体颜色相同，一个物体颜色不同。你的任务是分拣出颜色不同的那个物体，并放入蓝色篮子。
 每轮根据停稳后的截图、状态和历史，只返回 actions 中的一个动作 JSON。不要解释或输出坐标。
 先用 {{"action":"nav_pick","fine":false}} 到达抓取停靠点。
@@ -177,15 +177,15 @@ def post(url, body, key=None, timeout=90, *, via_relay=False, calls=None, on_mod
     if key:
         headers["Authorization"] = f"Bearer {key}"
     if via_relay and on_prompt:
-        headers["X-GeoPT-Prompts"] = "1"
+        headers["X-RUA-Prompts"] = "1"
     req = Request(url, json.dumps(body, ensure_ascii=False).encode(), headers)
 
     def read_relay(response):
         if calls is not None:
             read_usage(response.headers, calls)
-        if on_model and "X-GeoPT-Model" in response.headers:
-            on_model(json.loads(response.headers["X-GeoPT-Model"]))
-        if on_prompt and response.headers.get("X-GeoPT-Prompts") == "1":
+        if on_model and "X-RUA-Model" in response.headers:
+            on_model(json.loads(response.headers["X-RUA-Model"]))
+        if on_prompt and response.headers.get("X-RUA-Prompts") == "1":
             payload = json.load(response)
             for prompt in payload["prompts"]:
                 on_prompt(prompt)
@@ -201,7 +201,7 @@ def post(url, body, key=None, timeout=90, *, via_relay=False, calls=None, on_mod
             read_relay(exc)
         # Only propagate the local adapter's fixed diagnostic, never upstream text.
         if via_relay and exc.code == 502:
-            status = exc.headers.get("X-GeoPT-Model-Auth")
+            status = exc.headers.get("X-RUA-Model-Auth")
             if status in ("missing", "rejected"):
                 raise ModelAuthError(status == "rejected") from None
         if exc.code == 401:
@@ -217,7 +217,7 @@ def post(url, body, key=None, timeout=90, *, via_relay=False, calls=None, on_mod
 def read_usage(headers, calls):
     # Keep /decide's two-field action JSON compatible with existing clients.
     try:
-        values = json.loads(headers.get("X-GeoPT-Usage", "[{}]"))
+        values = json.loads(headers.get("X-RUA-Usage", "[{}]"))
         if isinstance(values, list) and all(isinstance(v, dict) for v in values):
             calls.extend(usage({"usage": v}) for v in values)
             return
@@ -246,9 +246,9 @@ PROFILES = {
 
 
 def active_profile():
-    profile = os.getenv("GEOPT_PROFILE", config.ACTIVE_PROFILE)
+    profile = os.getenv("RUA_PROFILE", config.ACTIVE_PROFILE)
     if profile not in PROFILES:
-        raise ValueError(f"ACTIVE_PROFILE 或 GEOPT_PROFILE 请选择 {'、'.join(PROFILES)}")
+        raise ValueError(f"ACTIVE_PROFILE 或 RUA_PROFILE 请选择 {'、'.join(PROFILES)}")
     return profile
 
 
@@ -334,7 +334,7 @@ def decide(observation, calls=None, *, on_prompt=None):
             ),
         })
         body["temperature"] = 0
-    if os.getenv("GEOPT_JSON_MODE", "1") != "0":
+    if os.getenv("RUA_JSON_MODE", "1") != "0":
         body["response_format"] = {"type": "json_object"}
     # Repair invalid output once against the same observation, without executing anything.
     for attempt in range(2):
@@ -373,7 +373,7 @@ class Relay(BaseHTTPRequestHandler):
     """Optional local HTTP adapter. The regular CLI can call decide directly."""
 
     def end_headers(self):
-        self.send_header("X-GeoPT-Usage", json.dumps(self.calls, separators=(",", ":")))
+        self.send_header("X-RUA-Usage", json.dumps(self.calls, separators=(",", ":")))
         super().end_headers()
 
     calls = ()
@@ -381,12 +381,12 @@ class Relay(BaseHTTPRequestHandler):
     def respond(self, decision, status=200, auth=None):
         self.send_response(status)
         if auth:
-            self.send_header("X-GeoPT-Model-Auth", auth)
+            self.send_header("X-RUA-Model-Auth", auth)
         if self.calls:
-            self.send_header("X-GeoPT-Model", json.dumps(model_config()[-1]))
+            self.send_header("X-RUA-Model", json.dumps(model_config()[-1]))
         # Keep the two-field /decide response for clients without prompt logging.
         if self.prompts is not None:
-            self.send_header("X-GeoPT-Prompts", "1")
+            self.send_header("X-RUA-Prompts", "1")
             decision = {"decision": decision, "prompts": self.prompts}
         data = json.dumps(decision, ensure_ascii=False).encode()
         self.send_header("Content-Type", "application/json")
@@ -396,7 +396,7 @@ class Relay(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.calls = []
-        self.prompts = [] if self.headers.get("X-GeoPT-Prompts") == "1" else None
+        self.prompts = [] if self.headers.get("X-RUA-Prompts") == "1" else None
         if self.path != "/decide":
             return self.send_error(404)
         if self.headers.get_content_type() != "application/json":
@@ -433,7 +433,7 @@ if __name__ == "__main__":
     except (RuntimeError, ValueError, EOFError) as exc:
         parser.error(str(exc))
     with ThreadingHTTPServer(("127.0.0.1", 8766), Relay) as server:
-        print("GeoPT · POST http://127.0.0.1:8766/decide", flush=True)
+        print("RUA · POST http://127.0.0.1:8766/decide", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

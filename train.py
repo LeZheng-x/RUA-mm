@@ -1,5 +1,5 @@
 #!/usr/bin/env -S uv run --project rl --locked python
-"""Train or evaluate the GeoPT Gaussian student with mjlab."""
+"""Train or evaluate the RUA Gaussian student with mjlab."""
 
 import json
 import os

@@ -24,7 +24,7 @@ class ActionVideos:
     def __init__(self, page, url, directory):
         self.page = page
         self.directory = directory
-        self.clips = Path(tempfile.mkdtemp(prefix="geopt-video-"))
+        self.clips = Path(tempfile.mkdtemp(prefix="rua-video-"))
         self.segments = []
         self.url = url + "/record/"
         self.run_id = f"{directory.parent.name}/{directory.name}"

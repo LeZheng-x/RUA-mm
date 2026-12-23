@@ -1,4 +1,6 @@
-# GeoPT
+# RUA
+
+Robot-use Agent for Mobile Manipulation
 
 ## S0 端到端视觉伺服抓取
 
@@ -145,22 +147,22 @@ uv run --no-project --with playwright python -m grasp_agent --snapshot
 | `"deepseek"` | DeepSeek 官方直连 | 填写 `DEEPSEEK_API_KEY`，默认地址为 `https://api.deepseek.com`，默认 `DEEPSEEK_MODEL = "deepseek-flash"` |
 | `"deepseek_relay"` | 通过当前中转站调用 Flash | 沿用 `OPENAI_BASE_URL` 和 `OPENAI_API_KEY`，将 `DEEPSEEK_RELAY_MODEL` 设为中转站提供的视觉模型 ID |
 
-临时切换可运行 `GEOPT_PROFILE=deepseek rl/.venv/bin/python -m grasp --agent_auto`。同名环境变量优先，切换到其他地址时需提供对应密钥。[DeepSeek Flash 支持 PNG 截图](https://api-docs.deepseek.com/zh-cn/guides/vision/)，经第三方调用时还需确认中转站开放了该模型和图片输入。
+临时切换可运行 `RUA_PROFILE=deepseek rl/.venv/bin/python -m grasp --agent_auto`。同名环境变量优先，切换到其他地址时需提供对应密钥。[DeepSeek Flash 支持 PNG 截图](https://api-docs.deepseek.com/zh-cn/guides/vision/)，经第三方调用时还需确认中转站开放了该模型和图片输入。
 
 使用 Kimi 时，将 [Kimi 开放平台密钥](https://platform.kimi.com/console/api-keys) 填到 `grasp_agent/local_config.py` 的 `MOONSHOT_API_KEY`，或设置同名环境变量。将 `config.py` 中的 `ACTIVE_PROFILE` 设为 `"kimi"`，或只在本次运行时切换模型。
 
 ```bash
-GEOPT_PROFILE=kimi rl/.venv/bin/python -m grasp --agent_auto
+RUA_PROFILE=kimi rl/.venv/bin/python -m grasp --agent_auto
 ```
 
-GeoPT 为 `kimi-k3.1-pro` 默认设置 `MOONSHOT_REASONING_EFFORT = "low"`，优先缩短单步决策时间。可在本地配置或环境变量中改用 `high` 或 `max`。参见 [Kimi 推理强度说明](https://platform.kimi.com/docs/guide/use-reasoning-effort)。
+RUA 为 `kimi-k3.1-pro` 默认设置 `MOONSHOT_REASONING_EFFORT = "low"`，优先缩短单步决策时间。可在本地配置或环境变量中改用 `high` 或 `max`。参见 [Kimi 推理强度说明](https://platform.kimi.com/docs/guide/use-reasoning-effort)。
 
-也可以按下方示例设置支持图片输入的 OpenAI 兼容中转地址和模型名。程序会在地址后追加 `/chat/completions`。如需认证，在终端设置 `OPENAI_API_KEY`。中转服务不支持 `response_format` 时可设置 `GEOPT_JSON_MODE=0`，本地仍严格校验返回值。
+也可以按下方示例设置支持图片输入的 OpenAI 兼容中转地址和模型名。程序会在地址后追加 `/chat/completions`。如需认证，在终端设置 `OPENAI_API_KEY`。中转服务不支持 `response_format` 时可设置 `RUA_JSON_MODE=0`，本地仍严格校验返回值。
 
 ```bash
 export OPENAI_BASE_URL='http://127.0.0.1:8000/v1'
 export OPENAI_MODEL='替换为你的视觉模型名'
-GEOPT_PROFILE=gpt uv run --no-project --with playwright python -m grasp_agent --show --ask-key
+RUA_PROFILE=gpt uv run --no-project --with playwright python -m grasp_agent --show --ask-key
 ```
 
 启动后在本机终端粘贴中转站签发的 API Key 并回车，输入时不回显。已在同一终端导出 `OPENAI_API_KEY` 或服务允许匿名访问时可去掉 `--ask-key`。HTTP 401 提示“没有携带密钥”时请检查启动模型请求的终端。若提示“已带 Bearer 密钥”，请确认密钥与 `OPENAI_BASE_URL` 属于同一家中转站。
@@ -191,9 +193,9 @@ uv run --no-project --with playwright python -m grasp_agent --relay http://127.0
 - `mujoco.mp4` 以 1280 × 720、25 帧/秒录制同一场仿真的第三视角。镜头随底盘平移，使用和 MuJoCo 窗口启动时相同的斜俯视角。手动调整或关闭窗口不影响录屏，使用 `--no-viewer` 也会生成视频。
 - `actions.jsonl` 每步一行，记录步号、动作、微调档、任务状态、阶段、夹持情况和推理耗时。该步所有请求都返回用量时记录 `total_tokens`，含重试。失败或碰撞时附上原因。
 - `summary.json` 汇总模型、场景、结果、步数、请求数、总耗时、推理耗时、Token 和费用。总耗时包含模型等待与重试。缺失的用量和费用字段会省略，只有部分请求提供数据时才标注覆盖次数。
-- 程序读取模型返回的 `usage`，优先采用 `usage.cost` 或顶层 `cost`。独立中转通过 `X-GeoPT-Usage` 响应头转交各次请求的统计，更新代码后请重启中转进程。币种不同的费用不合计。
+- 程序读取模型返回的 `usage`，优先采用 `usage.cost` 或顶层 `cost`。独立中转通过 `X-RUA-Usage` 响应头转交各次请求的统计，更新代码后请重启中转进程。币种不同的费用不合计。
 
-若服务仅返回 token 数，可在启动智能体的终端设置 `GEOPT_INPUT_PER_MILLION` 和 `GEOPT_OUTPUT_PER_MILLION`，分别填写每百万输入和输出 token 的价格。`GEOPT_CURRENCY` 为估算币种，默认 USD。估算按输入和输出总量计价，不区分缓存折扣、分层定价或额外收费，结果会标注为估算。
+若服务仅返回 token 数，可在启动智能体的终端设置 `RUA_INPUT_PER_MILLION` 和 `RUA_OUTPUT_PER_MILLION`，分别填写每百万输入和输出 token 的价格。`RUA_CURRENCY` 为估算币种，默认 USD。估算按输入和输出总量计价，不区分缓存折扣、分层定价或额外收费，结果会标注为估算。
 
 ### 本机控制接口
 
@@ -227,7 +229,7 @@ uv run --no-project --with playwright python -m grasp_agent --relay http://127.0
 本机已安装好项目环境。直接运行以下命令打开 MuJoCo 窗口。原来的 `--viewer` 参数也可继续使用。
 
 ```bash
-cd /home/moqi/mycodes/GeoPT
+cd /home/moqi/mycodes/RUA
 .venv/bin/python simulate.py
 ```
 

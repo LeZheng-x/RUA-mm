@@ -471,45 +471,6 @@ wheels = [
 ]
 
 [[package]]
-name = "geopt-rl"
-version = "0.1.0"
-source = { virtual = "." }
-dependencies = [
-    { name = "imageio-ffmpeg" },
-    { name = "mjlab" },
-    { name = "mujoco" },
-    { name = "mujoco-lidar" },
-    { name = "mujoco-warp" },
-    { name = "numpy" },
-    { name = "pillow" },
-    { name = "pycollada" },
-    { name = "pyyaml" },
-    { name = "tensorboard" },
-    { name = "torch" },
-    { name = "torchvision" },
-    { name = "trimesh" },
-    { name = "warp-lang" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "imageio-ffmpeg", specifier = ">=0.6" },
-    { name = "mjlab", specifier = "==1.6.1" },
-    { name = "mujoco", specifier = "==3.11.0" },
-    { name = "mujoco-lidar", specifier = "==0.3.5" },
-    { name = "mujoco-warp", specifier = "==3.11.0" },
-    { name = "numpy", specifier = ">=2" },
-    { name = "pillow", specifier = ">=10.1" },
-    { name = "pycollada", specifier = ">=0.9" },
-    { name = "pyyaml", specifier = ">=6" },
-    { name = "tensorboard", specifier = ">=2.20" },
-    { name = "torch", specifier = "==2.11.0", index = "https://download.pytorch.org/whl/cu130" },
-    { name = "torchvision", specifier = "==0.26.0", index = "https://download.pytorch.org/whl/cu130" },
-    { name = "trimesh", specifier = ">=5" },
-    { name = "warp-lang", specifier = "==1.20.1" },
-]
-
-[[package]]
 name = "gitdb"
 version = "4.0.12"
 source = { registry = "https://pypi.org/simple" }
@@ -1719,6 +1680,45 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/cc/a6/11460213f75318253ae20d792802faa0c3cfe2b49e29ec785e590cd81eaa/rsl_rl_lib-5.4.2.tar.gz", hash = "sha256:688e881db7f7af06d12e5498fd6f0c41b0e2f858dc0667f5fd68219c86b9667d", size = 66011, upload-time = "2026-07-15T09:45:34.847Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/48/fa/7f4da9b79f98c1f6d899b80723da8ede4c408a30f5a832ce8e94f92c1052/rsl_rl_lib-5.4.2-py3-none-any.whl", hash = "sha256:8fe07f6746df351f23467e0825e17e776835cb172d7e3fdf806120774bab61a3", size = 92923, upload-time = "2026-07-15T09:45:33.579Z" },
+]
+
+[[package]]
+name = "rua-rl"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "imageio-ffmpeg" },
+    { name = "mjlab" },
+    { name = "mujoco" },
+    { name = "mujoco-lidar" },
+    { name = "mujoco-warp" },
+    { name = "numpy" },
+    { name = "pillow" },
+    { name = "pycollada" },
+    { name = "pyyaml" },
+    { name = "tensorboard" },
+    { name = "torch" },
+    { name = "torchvision" },
+    { name = "trimesh" },
+    { name = "warp-lang" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "imageio-ffmpeg", specifier = ">=0.6" },
+    { name = "mjlab", specifier = "==1.6.1" },
+    { name = "mujoco", specifier = "==3.11.0" },
+    { name = "mujoco-lidar", specifier = "==0.3.5" },
+    { name = "mujoco-warp", specifier = "==3.11.0" },
+    { name = "numpy", specifier = ">=2" },
+    { name = "pillow", specifier = ">=10.1" },
+    { name = "pycollada", specifier = ">=0.9" },
+    { name = "pyyaml", specifier = ">=6" },
+    { name = "tensorboard", specifier = ">=2.20" },
+    { name = "torch", specifier = "==2.11.0", index = "https://download.pytorch.org/whl/cu130" },
+    { name = "torchvision", specifier = "==0.26.0", index = "https://download.pytorch.org/whl/cu130" },
+    { name = "trimesh", specifier = ">=5" },
+    { name = "warp-lang", specifier = "==1.20.1" },
 ]
 
 [[package]]

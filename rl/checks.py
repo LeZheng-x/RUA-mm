@@ -1,4 +1,4 @@
-"""Run from GeoPT with rl/.venv/bin/python -m unittest rl.checks -v."""
+"""Run from RUA with rl/.venv/bin/python -m unittest rl.checks -v."""
 
 import tempfile
 import unittest

@@ -49,10 +49,10 @@ def summarize(calls):
         result[key + "_reported"] = len(values)
 
     prices = [
-        number(os.getenv("GEOPT_" + kind + "_PER_MILLION"))
+        number(os.getenv("RUA_" + kind + "_PER_MILLION"))
         for kind in ("INPUT", "OUTPUT")
     ]
-    currency = os.getenv("GEOPT_CURRENCY", "USD").upper()
+    currency = os.getenv("RUA_CURRENCY", "USD").upper()
     amounts = []
     sources = set()
     currencies = set()

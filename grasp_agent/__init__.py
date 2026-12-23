@@ -1,1 +1,1 @@
-"""Closed-loop visual controller for the local GeoPT console."""
+"""Closed-loop visual controller for the local RUA console."""

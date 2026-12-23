@@ -93,7 +93,7 @@ class Rollout:
         draw = ImageDraw.Draw(canvas)
         small, bold, title = self.fonts
         draw.rectangle((0, 0, VIEW, 57), fill=INK)
-        draw.text((22, 14), f"GeoPT   /   {env.cfg.task.upper()}", font=title, fill=WHITE)
+        draw.text((22, 14), f"RUA   /   {env.cfg.task.upper()}", font=title, fill=WHITE)
         draw.text(
             (VIEW - 22, 19),
             f"{self.scene.upper()}     /     UPDATE {self.step:06d}",

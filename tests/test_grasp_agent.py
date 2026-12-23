@@ -35,7 +35,7 @@ def frame(n, status="Pick"):
 
 
 class AgentTest(unittest.TestCase):
-    @patch.dict(os.environ, GEOPT_PROFILE="kimi", OPENAI_API_KEY="other-test", clear=True)
+    @patch.dict(os.environ, RUA_PROFILE="kimi", OPENAI_API_KEY="other-test", clear=True)
     @patch.object(relay, "local_config", SimpleNamespace())
     @patch("grasp_agent.relay.post")
     def test_kimi_vision_and_provider_isolation(self, post):
@@ -95,11 +95,11 @@ class AgentTest(unittest.TestCase):
             self.assertEqual(relay.settings(), (
                 "https://api.deepseek.com/chat/completions", "deepseek-flash", "official-test"
             ))
-            os.environ["GEOPT_PROFILE"] = "deepseek_relay"
+            os.environ["RUA_PROFILE"] = "deepseek_relay"
             self.assertEqual(relay.settings(), (
                 "https://relay.example/v1/chat/completions", "custom-flash", "relay-env"
             ))
-            os.environ["GEOPT_PROFILE"] = "minicpm"
+            os.environ["RUA_PROFILE"] = "minicpm"
             self.assertEqual(relay.settings(), (
                 "https://api.modelbest.cn/v1/chat/completions", "MiniCPM-V-4.7-1B", "modelbest-test"
             ))
@@ -276,7 +276,7 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(sent[1]["target"], target)
         self.assertEqual([cmd.get("station") for cmd in (sent[0], sent[2])], ["pick", "place"])
 
-    @patch.dict(os.environ, GEOPT_PROFILE="gpt", OPENAI_BASE_URL="http://localhost/v1", OPENAI_MODEL="mock")
+    @patch.dict(os.environ, RUA_PROFILE="gpt", OPENAI_BASE_URL="http://localhost/v1", OPENAI_MODEL="mock")
     @patch("grasp_agent.relay.post")
     def test_bad_output_is_bounded_and_context_is_recent(self, post):
         from io import BytesIO
@@ -316,15 +316,15 @@ class AgentTest(unittest.TestCase):
 
     @patch.dict(
         os.environ,
-        GEOPT_INPUT_PER_MILLION="2",
-        GEOPT_OUTPUT_PER_MILLION="10",
-        GEOPT_CURRENCY="CNY",
+        RUA_INPUT_PER_MILLION="2",
+        RUA_OUTPUT_PER_MILLION="10",
+        RUA_CURRENCY="CNY",
     )
     def test_partial_usage_and_billing(self):
         calls = []
         relay.read_usage(
             {
-                "X-GeoPT-Usage": json.dumps(
+                "X-RUA-Usage": json.dumps(
                     [
                         {
                             "input_tokens": 2000,

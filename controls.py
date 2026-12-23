@@ -4,7 +4,7 @@ import glfw
 import mujoco
 import numpy as np
 
-GUIDE = """GeoPT 键盘控制 | 先点击仿真窗口，短按微调，长按连续移动，松开保持目标
+GUIDE = """RUA 键盘控制 | 先点击仿真窗口，短按微调，长按连续移动，松开保持目标
   底盘    ↑ / ↓ 前进、后退    ← / → 左转、右转（可同时前进和转弯）
   末端    E / C 前、后        A / D 左、右        Q / Z 上、下
   姿态    T / Y 滚转 ±        U / I 俯仰 ±        O / P 偏航 ±
