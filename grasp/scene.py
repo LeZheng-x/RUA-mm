@@ -1,4 +1,4 @@
-"""Tabletop dexterous grasping benchmark scenes for Marvin M6 + Wuji Hand 2."""
+"""Tabletop dexterous cube-grasping benchmark scenes for Marvin M6 + Wuji Hand 2."""
 
 from dataclasses import dataclass
 
@@ -35,18 +35,17 @@ COLOR_ZH = {
     "yellow": "黄色",
 }
 SHAPE_ZH = {
-    "cylinder": "圆柱",
-    "box": "方块",
+    "cube": "方块",
 }
 
-CYLINDER_SIZE = (0.032, 0.075, 0.0)  # radius 3.2 cm, height 15 cm
-BOX_SIZE = (0.030, 0.030, 0.060)  # 6 cm x 6 cm x 12 cm
+# Compact 4.8 cm cube (half-extent 2.4 cm), sized for reliable top-down Wuji Hand 2 grasping.
+CUBE_SIZE = (0.024, 0.024, 0.024)
 
-# Three fixed object slots in the MuJoCo model; inactive slots are parked below the floor.
+# Three fixed cube slots in the MuJoCo model; inactive slots are parked below the floor.
 OBJECT_SLOTS = (
-    ("obj0", "pose0", "cylinder", CYLINDER_SIZE),
-    ("obj1", "pose1", "box", BOX_SIZE),
-    ("obj2", "pose2", "cylinder", CYLINDER_SIZE),
+    ("obj0", "pose0", "cube", CUBE_SIZE),
+    ("obj1", "pose1", "cube", CUBE_SIZE),
+    ("obj2", "pose2", "cube", CUBE_SIZE),
 )
 PARKED_POS = (-5.0, 0.0, -5.0)
 
@@ -64,8 +63,7 @@ class ObjectSpec:
 
     @property
     def half_height(self) -> float:
-        size = OBJECT_SLOTS[self.slot][3]
-        return size[1] if self.shape == "cylinder" else size[2]
+        return OBJECT_SLOTS[self.slot][3][2]
 
     @property
     def label(self) -> str:
@@ -90,60 +88,60 @@ class SceneSpec:
 SCENES: tuple[SceneSpec, ...] = (
     SceneSpec(
         id=1,
-        name="单物抓取 · 橙色圆柱",
+        name="单物抓取 · 橙色方块",
         task_type="lift",
-        instruction="使用右灵巧手抓取桌上的橙色圆柱并稳定抬起至少 8 cm。",
+        instruction="使用右灵巧手抓取桌上的橙色小方块并稳定抬起至少 8 cm。",
         preferred_arm="right",
-        objects=(ObjectSpec(slot=0, color="orange", xy=(0.14, -0.15), is_target=True),),
+        objects=(ObjectSpec(slot=0, color="orange", xy=(0.14, -0.16), is_target=True),),
     ),
     SceneSpec(
         id=2,
         name="单物抓取 · 蓝色方块",
         task_type="lift",
-        instruction="使用右灵巧手抓取桌上的蓝色方块并稳定抬起至少 8 cm。",
+        instruction="使用右灵巧手抓取桌上的蓝色小方块并稳定抬起至少 8 cm。",
         preferred_arm="right",
-        objects=(ObjectSpec(slot=1, color="blue", xy=(0.14, -0.12), is_target=True),),
+        objects=(ObjectSpec(slot=1, color="blue", xy=(0.14, -0.14), is_target=True),),
     ),
     SceneSpec(
         id=3,
-        name="左手抓取 · 绿色圆柱",
+        name="左手抓取 · 绿色方块",
         task_type="lift",
-        instruction="使用左灵巧手抓取桌面左侧的绿色圆柱并稳定抬起至少 8 cm。",
+        instruction="使用左灵巧手抓取桌面左侧的绿色小方块并稳定抬起至少 8 cm。",
         preferred_arm="left",
-        objects=(ObjectSpec(slot=0, color="green", xy=(0.14, 0.15), is_target=True),),
+        objects=(ObjectSpec(slot=0, color="green", xy=(0.14, 0.16), is_target=True),),
     ),
     SceneSpec(
         id=4,
-        name="多物分拣 · 抓取红色圆柱",
+        name="多物分拣 · 抓取红色方块",
         task_type="lift",
-        instruction="桌上有三个物体，请识别并抓取红色圆柱，稳定抬起至少 8 cm。",
+        instruction="桌上有三个小方块，请识别并抓取红色方块，稳定抬起至少 8 cm。",
         preferred_arm="right",
         objects=(
-            ObjectSpec(slot=0, color="red", xy=(0.15, -0.16), is_target=True),
-            ObjectSpec(slot=1, color="blue", xy=(0.17, 0.02), is_target=False),
-            ObjectSpec(slot=2, color="green", xy=(0.15, 0.18), is_target=False),
+            ObjectSpec(slot=0, color="red", xy=(0.14, -0.16), is_target=True),
+            ObjectSpec(slot=1, color="blue", xy=(0.16, 0.00), is_target=False),
+            ObjectSpec(slot=2, color="green", xy=(0.14, 0.16), is_target=False),
         ),
     ),
     SceneSpec(
         id=5,
         name="多物分拣 · 抓取蓝色方块",
         task_type="lift",
-        instruction="桌上有三个物体，请使用合适的灵巧手抓取左侧的蓝色方块并抬起至少 8 cm。",
+        instruction="桌上有三个小方块，请使用左灵巧手抓取左侧的蓝色方块并抬起至少 8 cm。",
         preferred_arm="left",
         objects=(
-            ObjectSpec(slot=1, color="blue", xy=(0.15, 0.16), is_target=True),
-            ObjectSpec(slot=0, color="orange", xy=(0.18, -0.02), is_target=False),
-            ObjectSpec(slot=2, color="yellow", xy=(0.15, -0.18), is_target=False),
+            ObjectSpec(slot=1, color="blue", xy=(0.14, 0.16), is_target=True),
+            ObjectSpec(slot=0, color="orange", xy=(0.16, 0.00), is_target=False),
+            ObjectSpec(slot=2, color="yellow", xy=(0.14, -0.16), is_target=False),
         ),
     ),
     SceneSpec(
         id=6,
         name="桌面搬运 · 放入蓝色托盘",
         task_type="place",
-        instruction="抓取右侧橙色圆柱，搬运并稳妥放入桌面中央偏左的蓝色托盘内。",
+        instruction="抓取右侧橙色小方块，搬运并稳妥放入桌面左侧的蓝色托盘内。",
         preferred_arm="right",
-        objects=(ObjectSpec(slot=0, color="orange", xy=(0.14, -0.18), is_target=True),),
-        tray_xy=(0.16, 0.14),
+        objects=(ObjectSpec(slot=0, color="orange", xy=(0.14, -0.17), is_target=True),),
+        tray_xy=(0.15, 0.14),
     ),
 )
 
@@ -155,7 +153,7 @@ def get_scene(scene_id: int) -> SceneSpec:
 
 
 def set_layout(model: mujoco.MjModel, data: mujoco.MjData, scene_id: int) -> SceneSpec:
-    """Position active objects and target tray for the chosen tabletop benchmark scene."""
+    """Position active cubes and target tray for the chosen tabletop benchmark scene."""
     spec = get_scene(scene_id)
     active = {obj.slot: obj for obj in spec.objects}
     for slot, (geom_name, joint_name, _, _) in enumerate(OBJECT_SLOTS):
@@ -236,7 +234,7 @@ def scene_info(scene_id: int = 1) -> dict:
 
 
 def add_scene(spec: mujoco.MjSpec) -> None:
-    """Add tabletop, lighting, reusable object slots, and mocap target tray."""
+    """Add tabletop, lighting, reusable cube slots, and mocap target tray."""
     world = spec.worldbody
     spec.option.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
     spec.option.impratio = 20
@@ -281,7 +279,6 @@ def add_scene(spec: mujoco.MjSpec) -> None:
         conaffinity=3,
     )
 
-    # Ergonomic manipulation workbench in front of Marvin M6.
     tx, ty, tw, td = TABLE
     oak = [0.83, 0.68, 0.50, 1.0]
     steel = [0.22, 0.27, 0.31, 1.0]
@@ -295,7 +292,6 @@ def add_scene(spec: mujoco.MjSpec) -> None:
         contype=1,
         conaffinity=3,
     )
-    # Subtle tabletop workspace grid guide border (visual only).
     world.add_geom(
         name="table_mat",
         type=mujoco.mjtGeom.mjGEOM_BOX,
@@ -317,8 +313,7 @@ def add_scene(spec: mujoco.MjSpec) -> None:
             conaffinity=3,
         )
 
-    # Movable mocap target tray (parked below floor when unused).
-    tray = world.add_body(name="target_tray", mocap=True, pos=[0.20, 0.0, -5.0])
+    tray = world.add_body(name="target_tray", mocap=True, pos=[-5.0, 0.0, -5.0])
     iw, id_ = TRAY_INNER
     wall = TRAY_WALL
     depth = TRAY_DEPTH
@@ -353,27 +348,21 @@ def add_scene(spec: mujoco.MjSpec) -> None:
             conaffinity=3,
         )
 
-    # Reusable tabletop graspable objects.
-    for slot, (geom_name, joint_name, shape, size) in enumerate(OBJECT_SLOTS):
-        gtype = (
-            mujoco.mjtGeom.mjGEOM_CYLINDER
-            if shape == "cylinder"
-            else mujoco.mjtGeom.mjGEOM_BOX
-        )
+    for slot, (geom_name, joint_name, _, size) in enumerate(OBJECT_SLOTS):
         body = world.add_body(
             name=f"payload_{geom_name}",
-            pos=[PARKED_POS[0] + slot * 0.25, PARKED_POS[1], PARKED_POS[2]],
+            pos=[PARKED_POS[0] - slot * 0.25, PARKED_POS[1], PARKED_POS[2]],
         )
         body.add_freejoint(name=joint_name)
         body.add_geom(
             name=geom_name,
-            type=gtype,
+            type=mujoco.mjtGeom.mjGEOM_BOX,
             size=list(size),
-            mass=0.11,
+            mass=0.06,
             rgba=[*COLORS["orange"], 1.0],
-            friction=[1.8, 0.01, 0.002],
+            friction=[2.0, 0.01, 0.003],
             condim=4,
-            solref=[0.006, 1.0],
+            solref=[0.005, 1.0],
             contype=1,
             conaffinity=3,
         )

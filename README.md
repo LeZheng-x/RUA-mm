@@ -4,16 +4,16 @@ Marvin M6 人形双臂 + 双 Wuji 2 代五指灵巧手（20-DoF × 2）桌面物
 
 ## 核心特性
 
-- **机器人本体**：本地内置 [Marvin M6 双臂 URDF 与网格](robot/marvin_m6/urdf/Stand-m6-zero-down.urdf)（左/右各 7-DoF），双腕挂载官方 [wuji-description Wuji Hand 2](robot/wuji_hand2/mjcf/right_with_cover.xml) 五指灵巧手（带软胶包覆外壳与真实 CAD 碰撞网格，各 20-DoF，共 54 路执行器），全部资产均实体拷贝在仓库内并采用相对路径。
+- **机器人本体**：本地内置 [Marvin M6 双臂 URDF 与网格](robot/marvin_m6/urdf/Stand-m6-zero-down.urdf)（左/右各 7-DoF），双腕挂载官方 [wuji-description Wuji Hand 2](robot/wuji_hand2/mjcf/right_with_cover.xml) 五指灵巧手（带软胶包覆外壳与真实 CAD 碰撞网格，各 20-DoF，共 54 路执行器），默认手掌朝向桌面悬停，全部资产均实体拷贝在仓库内并采用相对路径。
 - **多路传感器**：
-  - 3 路实时 RGB 相机：`head_rgb`（头部全景）、`left_wrist_rgb`（左腕近景）、`right_wrist_rgb`（右腕近景）。
-  - 12 路实时 MuJoCo 触觉传感（左右手各 5 指尖 + 手掌 `touch` 传感器）。
+  - 3 路实时 RGB 相机：`head_rgb`（头部全景）、`left_wrist_rgb` / `right_wrist_rgb`（掌侧下置腕部相机，画面上方为手掌与五指、下方为桌面与方块）。
+  - 12 路实时触觉力传感（左右手各 5 指 + 手掌实时接触法向力）。
   - 双臂末端 6D 位姿（XYZ + RPY 姿态角）、五指张开度、桌面 2D 工作区俯视地图。
-- **桌面抓取 Benchmark 场景（1–6）**：
-  1. `单物抓取 · 橙色圆柱`
+- **桌面小方块抓取 Benchmark 场景（1–6，方块边长 4.8 cm）**：
+  1. `单物抓取 · 橙色方块`
   2. `单物抓取 · 蓝色方块`
-  3. `左手抓取 · 绿色圆柱`
-  4. `多物分拣 · 抓取红色圆柱`
+  3. `左手抓取 · 绿色方块`
+  4. `多物分拣 · 抓取红色方块`
   5. `多物分拣 · 抓取蓝色方块`
   6. `桌面搬运 · 放入蓝色托盘`
 - **纯原子动作接口（无 S0 模型）**：仅暴露双臂末端执行器 6 方向位移（`forward` / `back` / `left` / `right` / `up` / `down`）、三轴旋转（`roll_left` / `roll_right` / `pitch_up` / `pitch_down` / `yaw_left` / `yaw_right`）与灵巧手开合（`open` / `close` / `widen` / `narrow`），格式统一为：

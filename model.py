@@ -46,8 +46,9 @@ _TIP_FRAME_SUFFIX = {
     "pinky": "pinky_tip_sensor_frame",
 }
 
-# Symmetric ergonomic tabletop-ready pose for Marvin M6 (Stand-m6-zero-down coordinates, deg).
-HOME_LEFT_ARM_DEG = np.array([-4.25, -6.66, 80.16, -80.53, -5.83, -4.09, -10.77], dtype=np.float64)
+# Symmetric ergonomic palm-down tabletop-ready pose for Marvin M6 (Stand-m6-zero-down, deg).
+# Both hands hover over the tabletop with palms facing straight down (-Z), fingers forward (+X), thumbs inward.
+HOME_LEFT_ARM_DEG = np.array([-4.58, -2.47, 91.90, -92.31, 87.60, 2.00, -6.80], dtype=np.float64)
 HOME_RIGHT_ARM_DEG = HOME_LEFT_ARM_DEG * np.array([-1.0, 1.0, -1.0, 1.0, -1.0, 1.0, -1.0])
 
 # Wuji Hand 2 20-DoF open/close power-grasp synergy (5 fingers x 4 joints).
@@ -194,14 +195,17 @@ def _attach_wuji_hand2(spec: mujoco.MjSpec, side: str) -> None:
             objname=tsite,
         )
 
-    # Wrist camera above radial wrist (+X is thumb/up, palm_sign*Y is inward toward table center).
-    cam_pos = np.array([0.128, palm_sign * 0.042, 0.068])
-    cam_target = np.array([-0.015, palm_sign * 0.070, -0.120])
+    # Under-wrist (palmar) camera for palm-down posture:
+    # - In wrist frame: fingers = -Z (+X world), palm = palm_sign*Y (-Z world), dorsal/up = -palm_sign*Y (+Z world).
+    # - Mounting on the palmar underside behind the wrist looking forward-downward places the full palm & fingers
+    #   at the TOP of the view and the tabletop & cubes at the BOTTOM of the view.
+    cam_pos = np.array([0.0, palm_sign * 0.055, 0.068])
+    cam_target = np.array([0.0, palm_sign * 0.080, -0.155])
     wrist.add_camera(
         name=f"{side}_wrist_rgb",
         pos=cam_pos.tolist(),
-        xyaxes=_look_at_xyaxes(cam_pos, cam_target, np.array([1.0, 0.0, 0.0])),
-        fovy=70,
+        xyaxes=_look_at_xyaxes(cam_pos, cam_target, np.array([0.0, -palm_sign, 0.0])),
+        fovy=74,
         resolution=[640, 480],
     )
 

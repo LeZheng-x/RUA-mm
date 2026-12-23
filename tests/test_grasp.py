@@ -65,12 +65,13 @@ class TabletopGraspSessionTest(unittest.TestCase):
             for _ in range(25):
                 st = session.state()
                 diff = np.array(st["target_pos"]) - np.array(st["ee"][arm])
-                if abs(diff[0]) > 0.015:
+                dz = (st["target_pos"][2] + 0.015) - st["ee"][arm][2]
+                if abs(diff[0]) > 0.012:
                     action, fine = ("forward" if diff[0] > 0 else "back"), abs(diff[0]) < 0.025
-                elif abs(diff[2]) > 0.015:
-                    action, fine = ("up" if diff[2] > 0 else "down"), abs(diff[2]) < 0.025
-                elif abs(diff[1]) > 0.015:
+                elif abs(diff[1]) > 0.012:
                     action, fine = ("left" if diff[1] > 0 else "right"), abs(diff[1]) < 0.025
+                elif abs(dz) > 0.012:
+                    action, fine = ("up" if dz > 0 else "down"), abs(dz) < 0.025
                 else:
                     break
                 session.command(action, fine=fine, arm=arm)

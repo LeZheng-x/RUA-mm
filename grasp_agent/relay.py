@@ -48,7 +48,7 @@ ACTIONS = {
     "narrow": "灵巧手收紧一点",
 }
 
-PROMPT = """你操控 Marvin M6 人形双臂 + 双 Wuji 2 代五指灵巧手，完成桌面物体抓取任务。
+PROMPT = """你操控 Marvin M6 人形双臂 + 双 Wuji 2 代五指灵巧手，完成桌面小方块抓取任务。
 每次收到的都是上一动作停稳后的控制台截图（包含头部全景、左腕视角、右腕视角、桌面俯视工作区、双臂末端 XYZ/RPY 位姿和五指触觉传感读数）。
 历史按执行时间从早到晚排列。当前系统仅提供原子动作接口（无底层技能模型）。
 每轮只返回一个 JSON 对象，严格使用 {"arm":"right","action":"forward","fine":false} 这样的格式：
@@ -58,16 +58,17 @@ PROMPT = """你操控 Marvin M6 人形双臂 + 双 Wuji 2 代五指灵巧手，�
 不要输出解释、额外字段、计划或多步动作。
 
 坐标与动作约定（世界坐标系）：
-- +X 为向前（桌深方向），+Y 为向左，+Z 为向上。桌面高度 76 cm。
+- +X 为向前（桌深方向），+Y 为向左，+Z 为向上。桌面高度 76 cm，桌面小方块边长 4.8 cm（中心高度约 78.4 cm）。
+- 灵巧手默认手掌朝向桌面（-Z）、手指朝前（+X）。腕部相机位于手腕掌侧，画面上方为手掌与五指、下方为桌面与方块。
 - 末端位置 (ee.left / ee.right) 为手掌抓取中心坐标，ee_rpy_deg 为相对初姿的滚转/俯仰/偏航角（度）。
 - fine=false 时：末端平移 3 cm、末端旋转 10°、灵巧手 widen/narrow 变化 20%。
 - fine=true 时：末端平移 1 cm、末端旋转 3°、灵巧手 widen/narrow 变化 5%。
 
 操作建议：
-1. 根据目标在桌面左右位置选择更近的一只手（左侧物体用 left，右侧物体用 right）。
-2. 先保持灵巧手张开，结合平移与三轴旋转调整腕部姿态，将末端对准目标物体的 X、Y、Z 位置，使物体落入手掌与五指之间。
-3. 结合腕部相机与俯视图确认对准后，执行 close 合拢五指抓住物体，观察触觉读数与 held=true。
-4. 抓稳后连续执行 up 抬升物体至目标高度以上；若是搬运入托盘任务，抬升后平移到蓝色托盘上方再 open 放下。"""
+1. 根据目标在桌面左右位置选择更近的一只手（左侧方块用 left，右侧方块用 right）。
+2. 先保持灵巧手张开，将所选灵巧手平移到目标方块正上方（对齐 X、Y），再逐步执行 down 下降至 Z≈80 cm 左右（接近方块上方），必要时可配合三轴旋转微调姿态。
+3. 通过腕部相机（上方手掌、下方方块）与俯视图确认方块位于手掌正下方后，执行 close 合拢五指抓住方块，观察触觉读数与 held=true。
+4. 抓稳后连续执行 up 抬升方块至目标高度以上；若是搬运入托盘任务，抬升后平移到蓝色托盘上方再 open 放下。"""
 
 
 def system_prompt(state=None):
@@ -331,10 +332,10 @@ def decide(observation, calls=None, *, on_prompt=None):
 
     if profile == "kimi" and model == "kimi-k3.1-pro":
         effort = os.getenv(
-            "MOONSHOT_REASONING_EFFORT", getattr(local_config, "MOONSHOT_REASONING_EFFORT", "low")
+            "MOONSHOT_REASONING_EFFORT", getattr(local_config, "MOONSHOT_REASONING_EFFORT", "none")
         )
-        if effort not in ("low", "high", "max"):
-            raise ValueError("MOONSHOT_REASONING_EFFORT 请选择 low、high 或 max")
+        if effort not in ("none", "low", "high", "max"):
+            raise ValueError("MOONSHOT_REASONING_EFFORT 请选择 none、low、high 或 max")
         body["reasoning_effort"] = effort
 
     if profile == "qwen4":
@@ -349,7 +350,7 @@ def decide(observation, calls=None, *, on_prompt=None):
             body["stream"] = True
             body["stream_options"] = {"include_usage": True}
 
-    if profile in ("deepseek", "deepseek_relay") and "flash" in model.lower():
+    if profile in ("deepseek", "deepseek_relay"):
         raw_ds_thinking = os.getenv(
             "DEEPSEEK_THINKING",
             getattr(local_config, "DEEPSEEK_THINKING", "disabled"),

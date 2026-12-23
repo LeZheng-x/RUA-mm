@@ -46,8 +46,22 @@ class SimulationTest(unittest.TestCase):
         self.assertAlmostEqual(left_ee[0], right_ee[0], places=3)
         self.assertAlmostEqual(left_ee[1], -right_ee[1], places=3)
         self.assertAlmostEqual(left_ee[2], right_ee[2], places=3)
-        self.assertGreater(left_ee[1], 0.20)
+        self.assertGreater(left_ee[1], 0.18)
         self.assertGreater(left_ee[2], 0.80)
+        # Both hands default to palm facing straight down (-Z world) toward the tabletop.
+        R_left = self.data.body(palm_body_name("left")).xmat.reshape(3, 3)
+        R_right = self.data.body(palm_body_name("right")).xmat.reshape(3, 3)
+        np.testing.assert_allclose(-R_left[:, 1], [0.0, 0.0, -1.0], atol=0.05)
+        np.testing.assert_allclose(R_right[:, 1], [0.0, 0.0, -1.0], atol=0.05)
+        # Wrist cameras have image-up (+Y cam) pointing upward (+Z world, toward palm above)
+        # and view forward-downward toward tabletop below.
+        for cam_name in ("left_wrist_rgb", "right_wrist_rgb"):
+            cmat = self.data.cam(cam_name).xmat.reshape(3, 3)
+            cam_up = cmat[:, 1]
+            cam_fwd = -cmat[:, 2]
+            self.assertGreater(cam_up[2], 0.85)
+            self.assertGreater(cam_fwd[0], 0.85)
+            self.assertLess(cam_fwd[2], 0.0)
 
     def test_ee_displacement_and_orientation_hold(self):
         start_r = self.data.site("right_grasp").xpos.copy()

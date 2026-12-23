@@ -135,6 +135,16 @@ class AgentTest(unittest.TestCase):
         relay.decide(obs)
         self.assertEqual(post.call_args.args[1]["thinking"], {"type": "enabled"})
 
+    @patch.dict(os.environ, RUA_PROFILE="kimi", MOONSHOT_API_KEY="sk-kimi-test", clear=True)
+    @patch.object(relay, "local_config", SimpleNamespace())
+    @patch("grasp_agent.relay.post")
+    def test_kimi_defaults_reasoning_none_for_low_latency(self, post):
+        obs = {"image": make_png_b64(), "state": sample_frame(0), "history": []}
+        action = {"arm": "left", "action": "down", "fine": False}
+        post.return_value = {"choices": [{"message": {"content": json.dumps(action)}}]}
+        self.assertEqual(relay.decide(obs), action)
+        self.assertEqual(post.call_args.args[1]["reasoning_effort"], "none")
+
     @patch.dict(os.environ, clear=True)
     def test_provider_switch_keeps_keys_separate(self):
         local = Mock(

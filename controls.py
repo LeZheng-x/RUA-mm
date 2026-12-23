@@ -5,7 +5,7 @@ import mujoco
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from model import FINGER_NAMES, SIDES, hand_joint_names, hand_synergy, palm_body_name
+from model import FINGER_NAMES, SIDE_PREFIX, SIDES, hand_joint_names, hand_synergy, palm_body_name
 
 GUIDE = """RUA 双臂灵巧手键盘控制 | 点击仿真窗口，Tab 切换左/右臂，短按微调，长按连续移动
   切换手臂  Tab 左臂 / 右臂
@@ -145,8 +145,37 @@ class DualArmTeleop:
                 side_sensors[fname] = int(model.sensor_adr[sid])
             self.sensors[side] = side_sensors
 
+        # Map each official Wuji Hand 2 body ID -> (side, channel) for accurate full-finger contact force readout.
+        self._body_tactile: dict[int, tuple[str, str]] = {}
+        finger_tokens = (
+            ("thumb", "thumb"),
+            ("index", "index_finger"),
+            ("middle", "middle_finger"),
+            ("ring", "ring_finger"),
+            ("pinky", "pinky"),
+        )
+        palm_tokens = (
+            "wrist", "mount", "palm_cover", "midpalm_cover",
+            "thenar_cover", "hypothenar_cover", "adductor_pollicis_cover",
+        )
+        for b_id in range(1, model.nbody):
+            name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, b_id) or ""
+            for side in SIDES:
+                p = SIDE_PREFIX[side] + "_"
+                if not name.startswith(p):
+                    continue
+                suffix = name[len(p):]
+                if any(tok in suffix for tok in palm_tokens):
+                    self._body_tactile[b_id] = (side, "palm")
+                else:
+                    for ch, tok in finger_tokens:
+                        if suffix.startswith(tok):
+                            self._body_tactile[b_id] = (side, ch)
+                            break
+
         self.jacp = np.zeros((3, model.nv))
         self.jacr = np.zeros((3, model.nv))
+        self._cforce = np.zeros(6, dtype=np.float64)
 
     def reset(self):
         self.closure = {"left": 0.0, "right": 0.0}
@@ -225,11 +254,22 @@ class DualArmTeleop:
         data.ctrl[info["act"]] = np.clip(hand_synergy(c), info["lo"], info["hi"])
 
     def tactile(self, data: mujoco.MjData, side: str) -> dict[str, float]:
-        """Read live touch force (Newtons) for all 5 Wuji Hand 2 fingertips and palm."""
-        return {
-            name: round(float(data.sensordata[adr]), 3)
-            for name, adr in self.sensors[side].items()
-        }
+        """Read live contact normal force (Newtons) for all 5 Wuji Hand 2 fingers and palm."""
+        forces = {name: float(data.sensordata[adr]) for name, adr in self.sensors[side].items()}
+        bodies = self.model.geom_bodyid
+        for i in range(data.ncon):
+            c = data.contact[i]
+            b1, b2 = int(bodies[c.geom1]), int(bodies[c.geom2])
+            m1 = self._body_tactile.get(b1)
+            m2 = self._body_tactile.get(b2)
+            # Ignore internal self-contacts within the same hand.
+            if (m1 and m1[0] == side) and (m2 and m2[0] == side):
+                continue
+            target = m1 if (m1 and m1[0] == side) else (m2 if (m2 and m2[0] == side) else None)
+            if target is not None:
+                mujoco.mj_contactForce(self.model, data, i, self._cforce)
+                forces[target[1]] += max(0.0, float(self._cforce[0]))
+        return {name: round(val, 2) for name, val in forces.items()}
 
     def update(self, data: mujoco.MjData, keys, action, dt: float, arm: str = "right") -> None:
         if action == glfw.KEY_HOME:

@@ -260,7 +260,7 @@ function updateMap(s) {
       halo.setAttribute("stroke-dasharray", "2 1.4");
       g.append(halo);
     }
-    if (obj.shape === "box") {
+    if (obj.shape === "box" || obj.shape === "cube") {
       const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
       for (const [k, v] of Object.entries({
         x: -3.1, y: -3.1, width: 6.2, height: 6.2, rx: 1,
