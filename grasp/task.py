@@ -1,20 +1,21 @@
-"""Contact-based tabletop dexterous grasping evaluation for Marvin M6 + Official Wuji Hand 2."""
+"""Contact-based tabletop pick-and-place-into-basket scoring for Marvin M6 + Wuji Hand 2."""
 
 import mujoco
 import numpy as np
 
 from grasp.scene import (
+    BASKET_DEPTH,
+    BASKET_FLOOR_THICKNESS,
+    BASKET_INNER,
     OBJECT_SLOTS,
     TABLE,
     TOP,
-    TRAY_DEPTH,
-    TRAY_INNER,
     SceneSpec,
 )
 from model import SIDE_PREFIX, SIDES
 
-LIFT_THRESHOLD = 0.08  # 8 cm above tabletop start height
-STABLE_DURATION = 0.5  # seconds of steady hold / tray rest required
+LIFT_THRESHOLD = 0.06  # 6 cm lift above start height (clears 5.5 cm basket wall)
+STABLE_DURATION = 0.5  # seconds of steady rest inside basket required for Success
 
 _FINGER_TOKENS = (
     (1, "thumb"),
@@ -35,7 +36,7 @@ _PALM_TOKENS = (
 
 
 class TabletopGrasp:
-    """Evaluate multi-finger grasp, lift, optional tray placement, and arm collisions."""
+    """Evaluate multi-finger grasp, lift, placement into the blue basket, and arm collisions."""
 
     def __init__(self, model: mujoco.MjModel, scene: SceneSpec):
         self.model = model
@@ -47,6 +48,7 @@ class TabletopGrasp:
 
         self.arm_bodies = set()
         self.hand_bodies = {side: set() for side in SIDES}
+        self.all_robot_bodies = set()
         self.thumb_bodies = {side: set() for side in SIDES}
         self.other_finger_bodies = {side: set() for side in SIDES}
         self.palm_bodies = {side: set() for side in SIDES}
@@ -56,6 +58,7 @@ class TabletopGrasp:
             name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, b_id) or ""
             if name.startswith(("Link1_", "Link2_", "Link3_", "Link4_", "Link5_", "Link6_", "Link7_")):
                 self.arm_bodies.add(b_id)
+                self.all_robot_bodies.add(b_id)
                 continue
             for side in SIDES:
                 p = SIDE_PREFIX[side] + "_"
@@ -63,6 +66,7 @@ class TabletopGrasp:
                     continue
                 suffix = name[len(p):]
                 self.hand_bodies[side].add(b_id)
+                self.all_robot_bodies.add(b_id)
                 if any(tok in suffix for tok in _PALM_TOKENS):
                     self.palm_bodies[side].add(b_id)
                 for f_idx, f_tok in _FINGER_TOKENS:
@@ -74,32 +78,35 @@ class TabletopGrasp:
                             self.other_finger_bodies[side].add(b_id)
                         break
 
-        self.tray_floor = model.geom("tray_floor").id
+        self.basket_floor = model.geom("basket_floor").id
         self.configure(scene)
 
     def configure(self, scene: SceneSpec):
         self.scene = scene
         target = scene.target
-        geom_name, joint_name, shape, size = OBJECT_SLOTS[target.slot]
+        geom_name, joint_name, _, size = OBJECT_SLOTS[target.slot]
         self.target = self.model.geom(geom_name).id
         self.target_joint = self.model.joint(joint_name).id
-        self.box = shape == "box"
         self.size = np.array(size, dtype=np.float64)
         self.start_z = TOP + target.half_height
+        self.basket_floor_pos = np.array(
+            [scene.basket_xy[0], scene.basket_xy[1], TOP + BASKET_FLOOR_THICKNESS],
+            dtype=np.float64,
+        )
         self.reset()
 
     def reset(self):
         self.held = False
         self.held_by: str | None = None
         self.lifted = False
-        self.inside_tray = False
+        self.inside_basket = False
         self.success = False
         self.dropped = False
         self.stable_since: float | None = None
         self.contact_fingers = {"left": 0, "right": 0}
 
     def collision(self, data: mujoco.MjData) -> bool:
-        """Detect hard arm-link collisions with the table/floor (hand-table grazes are allowed)."""
+        """Detect hard arm-link collisions with the table/floor (hand-table/basket grazes allowed)."""
         for i in range(data.ncon):
             c = data.contact[i]
             a, b = c.geom1, c.geom2
@@ -135,7 +142,6 @@ class TabletopGrasp:
             has_thumb = bool(contact_bodies & self.thumb_bodies[side])
             has_other = bool(contact_bodies & self.other_finger_bodies[side])
             has_palm = bool(contact_bodies & self.palm_bodies[side])
-            # Opposing dexterous grasp: thumb + finger, OR palm + >=2 fingers, OR >=3 fingers.
             if (has_thumb and has_other) or (has_palm and len(fingers) >= 2) or len(fingers) >= 3:
                 self.held = True
                 self.held_by = side
@@ -150,6 +156,7 @@ class TabletopGrasp:
         if self.held and lift_height >= LIFT_THRESHOLD:
             self.lifted = True
 
+        # Check if object fell off the table.
         tx, ty, tw, td = TABLE
         off_table = (
             obj.xpos[2] < TOP - 0.12
@@ -159,32 +166,28 @@ class TabletopGrasp:
         if off_table and not self.success:
             self.dropped = True
 
-        self.inside_tray = False
-        if self.scene.tray_xy is not None:
-            tray_pos = np.array([self.scene.tray_xy[0], self.scene.tray_xy[1], TOP + 0.008])
-            delta = obj.xpos - tray_pos
-            margin = np.array(TRAY_INNER) / 2 - 0.01
-            self.inside_tray = bool(
-                abs(delta[0]) <= margin[0]
-                and abs(delta[1]) <= margin[1]
-                and -0.01 <= delta[2] <= TRAY_DEPTH + 0.12
-            )
+        # Exact axis-aligned cube extents inside the open-top blue basket.
+        rotation = obj.xmat.reshape(3, 3)
+        extent = np.abs(rotation) @ self.size
+        delta = obj.xpos - self.basket_floor_pos
+        half_inner = np.array(BASKET_INNER) / 2.0 + 0.002
+        self.inside_basket = bool(
+            abs(delta[0]) + extent[0] <= half_inner[0]
+            and abs(delta[1]) + extent[1] <= half_inner[1]
+            and delta[2] - extent[2] >= -0.003
+            and delta[2] - extent[2] <= BASKET_DEPTH
+        )
 
-        if self.scene.task_type == "lift":
-            goal_met = (
-                self.held
-                and lift_height >= LIFT_THRESHOLD
-                and lin_speed < 0.04
-            )
-        else:
-            goal_met = (
-                self.lifted
-                and self.inside_tray
-                and not self.held
-                and self.tray_floor in contacts
-                and lin_speed < 0.03
-                and ang_speed < 0.4
-            )
+        # Success: cube was grasped & lifted, placed fully inside basket, released, and resting steadily.
+        touching_robot = bool(contact_bodies & self.all_robot_bodies)
+        goal_met = (
+            self.lifted
+            and self.inside_basket
+            and not touching_robot
+            and self.basket_floor in contacts
+            and lin_speed < 0.03
+            and ang_speed < 0.4
+        )
 
         if goal_met:
             if self.stable_since is None:
@@ -198,11 +201,8 @@ class TabletopGrasp:
     def phase(self) -> str:
         if self.success:
             return "success"
-        if self.scene.task_type == "place":
-            if self.lifted and self.inside_tray and not self.held:
-                return "settling"
-            if self.lifted and self.held:
-                return "place"
+        if self.lifted and self.inside_basket and not self.held:
+            return "settling"
         if self.held:
-            return "lift"
+            return "place" if self.lifted else "lift"
         return "reach"

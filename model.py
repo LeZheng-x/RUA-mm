@@ -153,9 +153,10 @@ def _attach_wuji_hand2(spec: mujoco.MjSpec, side: str) -> None:
     # In official Wuji Hand 2 frames: fingers = -Z, thumb = +X, palm = +Y (right) / -Y (left).
     palm_sign = 1.0 if side == "right" else -1.0
     wrist = hspec.body(f"{p}_wrist")
+    # Exact center of the closed Wuji Hand 2 thumb-finger-palm grasp pocket.
     wrist.add_site(
         name=f"{side}_grasp",
-        pos=[0.0, palm_sign * 0.048, -0.082],
+        pos=[0.004, palm_sign * 0.056, -0.068],
         size=[0.005, 0.0, 0.0],
         rgba=[0.1, 0.9, 0.8, 0.0],
         group=4,

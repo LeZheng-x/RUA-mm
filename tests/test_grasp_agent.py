@@ -27,14 +27,15 @@ def sample_frame(n, status="Grasp"):
     return {
         "command_id": str(n),
         "scene_id": 1,
-        "scene_name": "单物抓取 · 橙色圆柱",
-        "task_type": "lift",
-        "instruction": "使用右灵巧手抓取桌上的橙色圆柱并稳定抬起至少 8 cm。",
-        "target_label": "橙色圆柱",
+        "scene_name": "单物入篮 · 橙色方块",
+        "instruction": "使用右灵巧手抓取桌上的橙色小方块，抬起并放入蓝色篮子中。",
+        "target_label": "橙色方块",
         "task_status": status,
         "phase": "reach",
         "active_arm": "right",
-        "ee": {"left": [0.07, 0.27, 0.88], "right": [0.07 + n * 0.02, -0.27, 0.88]},
+        "ee": {"left": [0.08, 0.22, 0.89], "right": [0.08 + n * 0.02, -0.22, 0.89]},
+        "ee_rpy_deg": {"left": [0.0, 0.0, 0.0], "right": [0.0, 0.0, 0.0]},
+        "basket_pos": [0.17, 0.0, 0.768],
         "hand": {
             "left": {"closure": 0.0, "open_pct": 100.0, "contact_fingers": 0},
             "right": {"closure": 0.0, "open_pct": 100.0, "contact_fingers": 0},
@@ -44,14 +45,14 @@ def sample_frame(n, status="Grasp"):
             "right": {"thumb": 0.0, "index": 0.0, "middle": 0.0, "ring": 0.0, "pinky": 0.0, "palm": 0.0},
         },
         "lift_cm": 0.0,
-        "lift_goal_cm": 8.0,
+        "lift_goal_cm": 6.0,
         "held": False,
         "held_by": None,
         "lifted": False,
-        "in_tray": False,
+        "in_basket": False,
         "message": "等待操作",
         "count": n,
-        "hint": "抓取橙色圆柱",
+        "hint": "抓取橙色方块放入蓝色篮子",
     }
 
 

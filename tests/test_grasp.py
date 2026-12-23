@@ -58,25 +58,26 @@ class TabletopGraspSessionTest(unittest.TestCase):
         self._run_until_ready(session)
         self.assertGreater(session.state()["ee_rpy_deg"]["right"][2], 5.0)
 
-    def test_atomic_physics_grasp_and_lift_right_and_left(self):
+    def test_atomic_physics_grasp_and_place_into_basket_right_and_left(self):
         for scene_id, arm in ((1, "right"), (3, "left")):
             session = Session(self.model, scene_id=scene_id)
             self._run_until_ready(session)
+            # 1) Align over cube and descend directly onto cube center.
             for _ in range(25):
                 st = session.state()
                 diff = np.array(st["target_pos"]) - np.array(st["ee"][arm])
-                dz = (st["target_pos"][2] + 0.015) - st["ee"][arm][2]
                 if abs(diff[0]) > 0.012:
                     action, fine = ("forward" if diff[0] > 0 else "back"), abs(diff[0]) < 0.025
                 elif abs(diff[1]) > 0.012:
                     action, fine = ("left" if diff[1] > 0 else "right"), abs(diff[1]) < 0.025
-                elif abs(dz) > 0.012:
-                    action, fine = ("up" if dz > 0 else "down"), abs(dz) < 0.025
+                elif abs(diff[2]) > 0.012:
+                    action, fine = ("up" if diff[2] > 0 else "down"), abs(diff[2]) < 0.025
                 else:
                     break
                 session.command(action, fine=fine, arm=arm)
                 self._run_until_ready(session)
 
+            # 2) Close Wuji Hand 2 to grasp cube.
             session.command("close", fine=False, arm=arm)
             self._run_until_ready(session)
             st = session.state()
@@ -84,15 +85,39 @@ class TabletopGraspSessionTest(unittest.TestCase):
             self.assertEqual(st["held_by"], arm)
             self.assertGreater(sum(st["tactile"][arm].values()), 1.0)
 
-            for _ in range(5):
+            # 3) Lift cube above basket rim — lifting alone must NOT count as Success yet.
+            for _ in range(4):
                 session.command("up", fine=False, arm=arm)
                 self._run_until_ready(session)
-                if session.task.success:
-                    break
-            for _ in range(35):
-                session.tick()
             st = session.state()
-            self.assertTrue(st["success"], f"Lift did not succeed in scene {scene_id}: {st}")
+            self.assertTrue(st["lifted"])
+            self.assertFalse(st["success"], "Lifting alone should not succeed before placing in basket")
+            self.assertEqual(st["task_status"], "Place")
+
+            # 4) Carry held cube over the center of the blue basket.
+            for _ in range(25):
+                st = session.state()
+                basket = np.array(st["basket_pos"])
+                obj_pos = np.array(st["target_pos"])
+                dx, dy = basket[0] - obj_pos[0], basket[1] - obj_pos[1]
+                if abs(dx) > 0.015:
+                    action, fine = ("forward" if dx > 0 else "back"), abs(dx) < 0.025
+                elif abs(dy) > 0.015:
+                    action, fine = ("left" if dy > 0 else "right"), abs(dy) < 0.025
+                else:
+                    break
+                session.command(action, fine=fine, arm=arm)
+                self._run_until_ready(session)
+
+            # 5) Open hand to drop cube into the blue basket and wait to settle.
+            session.command("open", fine=False, arm=arm)
+            for _ in range(120):
+                session.tick()
+                if session.task.success or session.fault:
+                    break
+            st = session.state()
+            self.assertTrue(st["in_basket"], f"Cube not in basket in scene {scene_id}: {st}")
+            self.assertTrue(st["success"], f"Place into basket did not succeed in scene {scene_id}: {st}")
             self.assertEqual(st["task_status"], "Success")
 
 

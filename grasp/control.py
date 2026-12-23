@@ -248,10 +248,10 @@ class Session:
             return "Success"
         if self.fault:
             return self.fault
-        if self.task.held:
-            return "Place" if (self.scene.task_type == "place" and self.task.lifted) else "Lift"
-        if self.scene.task_type == "place" and self.task.lifted:
+        if self.task.lifted:
             return "Place"
+        if self.task.held:
+            return "Lift"
         return "Grasp"
 
     def state(self) -> dict:
@@ -280,7 +280,6 @@ class Session:
             "ready": self.ready,
             "scene_id": self.scene_id,
             "scene_name": self.scene.name,
-            "task_type": self.scene.task_type,
             "instruction": self.scene.instruction,
             "target_label": self.scene.target.label,
             "task_status": self._task_status(),
@@ -308,12 +307,13 @@ class Session:
             },
             "objects": objects,
             "target_pos": [round(float(v), 4) for v in target_geom.xpos],
+            "basket_pos": [round(float(v), 4) for v in self.task.basket_floor_pos],
             "lift_cm": lift_cm,
             "lift_goal_cm": round(LIFT_THRESHOLD * 100.0, 1),
             "held": self.task.held,
             "held_by": self.task.held_by,
             "lifted": self.task.lifted,
-            "in_tray": self.task.inside_tray,
+            "in_basket": self.task.inside_basket,
             "success": self.task.success,
             "mode": self.mode,
             "message": self.message,

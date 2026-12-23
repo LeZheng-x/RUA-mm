@@ -219,12 +219,12 @@ function drawScene() {
   })) mat.setAttribute(k, v);
   $("tableLayer").append(mat);
 
-  // Draw optional target tray.
-  $("trayLayer").replaceChildren();
-  if (scene.tray) {
-    const [bx, by] = toSvg(scene.tray.center[0], scene.tray.center[1]);
-    const [iw, id] = scene.tray.inner;
-    const tray = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+  // Draw open-top blue target basket.
+  $("basketLayer").replaceChildren();
+  if (scene.basket) {
+    const [bx, by] = toSvg(scene.basket.floor[0], scene.basket.floor[1]);
+    const [iw, id] = scene.basket.inner;
+    const basket = document.createElementNS("http://www.w3.org/2000/svg", "rect");
     for (const [k, v] of Object.entries({
       x: bx - (id * 100) / 2,
       y: by - (iw * 100) / 2,
@@ -233,9 +233,9 @@ function drawScene() {
       rx: 2.2,
       fill: "#a9d8ff",
       stroke: "#236ba1",
-      "stroke-width": 1.6,
-    })) tray.setAttribute(k, v);
-    $("trayLayer").append(tray);
+      "stroke-width": 1.8,
+    })) basket.setAttribute(k, v);
+    $("basketLayer").append(basket);
   }
 }
 
@@ -280,7 +280,7 @@ function updateMap(s) {
 
 function updateSensors(s) {
   $("liftVal").textContent = s.lift_cm.toFixed(1);
-  $("liftGoal").textContent = s.lift_goal_cm.toFixed(1);
+  $("basketBadge").textContent = s.success ? "入篮成功" : s.in_basket ? "已入篮" : "未入篮";
 
   for (const side of ["left", "right"]) {
     const tag = side === "left" ? "Left" : "Right";
@@ -313,13 +313,15 @@ function updateSensors(s) {
 
   let hint = s.instruction;
   if (s.success) {
-    hint = "任务成功！" + s.target_label + "已完成" + (s.task_type === "place" ? "托盘放置" : "稳定抬升") + "。点击重置可再试。";
+    hint = "任务成功！" + s.target_label + "已稳妥放入蓝色篮子。点击重置可再试。";
   } else if (s.task_status === "Failed" || s.task_status === "Collision") {
     hint = s.message + "。可微调退回或点击重置场景。";
-  } else if (s.held && s.task_type === "place" && s.lifted) {
-    hint = "已抓起" + s.target_label + "，移至蓝色托盘上方并张开灵巧手放下。";
+  } else if (s.phase === "settling") {
+    hint = s.target_label + "已落入蓝色篮子，等待静止确认…";
+  } else if (s.held && s.lifted) {
+    hint = "已抬起" + s.target_label + "！平移至蓝色篮子正上方后点击「完全张开」放入。";
   } else if (s.held) {
-    hint = "灵巧手已抓稳" + s.target_label + "！向上抬升至 " + s.lift_goal_cm.toFixed(0) + " cm 以上并保持稳定。";
+    hint = "灵巧手已抓稳" + s.target_label + "！先向上抬高越过篮沿（>" + s.lift_goal_cm.toFixed(0) + " cm），再移向蓝色篮子。";
   }
   $("hint").textContent = hint;
 }
@@ -396,7 +398,7 @@ function update(s) {
     setArm(s.active_arm || "right");
   }
   if (s.success && !current?.success) {
-    notice("任务成功 · " + s.target_label + "已完成抓取");
+    notice("任务成功 · " + s.target_label + "已放入蓝色篮子");
   }
   current = s;
   for (const id of ["head_rgb", "left_wrist_rgb", "right_wrist_rgb"]) {

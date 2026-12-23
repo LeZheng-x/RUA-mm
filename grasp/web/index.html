@@ -47,7 +47,7 @@
             <span class="lg-left">左手 L</span>
             <span class="lg-right">右手 R</span>
             <span class="lg-target">目标物</span>
-            <span class="lg-tray">托盘</span>
+            <span class="lg-tray">篮子</span>
           </div>
         </div>
         <svg id="map" role="img" aria-label="桌面双臂灵巧手俯视图">
@@ -58,7 +58,7 @@
           </defs>
           <rect id="gridArea" fill="url(#grid)"/>
           <g id="tableLayer"></g>
-          <g id="trayLayer"></g>
+          <g id="basketLayer"></g>
           <g id="objectsLayer"></g>
           <g id="eeLeft" class="ee-marker">
             <circle r="3.4" fill="#0b7a72" stroke="#fff" stroke-width="0.9"/>
@@ -74,9 +74,9 @@
       <div class="sensors">
         <div class="heading">
           <h2>传感器与任务状态</h2>
-          <span class="liftBadge">抬升 <b id="liftVal">0.0</b> / <span id="liftGoal">8.0</span> cm</span>
+          <span class="liftBadge">抬升 <b id="liftVal">0.0</b> cm · <span id="basketBadge">未入篮</span></span>
         </div>
-        <p id="hint">使用双臂末端位移与 Wuji 2 代灵巧手开合抓取目标物体。</p>
+        <p id="hint">使用双臂末端位姿控制与 Wuji 2 代灵巧手抓取小方块并放入蓝色篮子。</p>
         <div class="handCards">
           <div class="handCard" id="cardLeft" data-side="left">
             <div class="cardHead">

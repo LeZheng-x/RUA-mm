@@ -23,7 +23,6 @@ def summary(frame):
     return {
         "scene_id": frame["scene_id"],
         "scene_name": frame.get("scene_name"),
-        "task_type": frame.get("task_type"),
         "instruction": frame.get("instruction"),
         "target_label": frame.get("target_label"),
         "task_status": frame["task_status"],
@@ -34,14 +33,19 @@ def summary(frame):
             for side in ("left", "right")
         },
         "ee_rpy_deg": frame.get("ee_rpy_deg"),
+        "basket_cm": (
+            [round(v * 100.0, 1) for v in frame["basket_pos"]]
+            if frame.get("basket_pos")
+            else None
+        ),
         "hand": frame["hand"],
         "tactile": frame["tactile"],
         "lift_cm": frame.get("lift_cm", 0.0),
-        "lift_goal_cm": frame.get("lift_goal_cm", 8.0),
+        "lift_goal_cm": frame.get("lift_goal_cm", 6.0),
         "held": frame["held"],
         "held_by": frame.get("held_by"),
         "lifted": frame["lifted"],
-        "in_tray": frame.get("in_tray", False),
+        "in_basket": frame.get("in_basket", False),
         "message": frame["message"],
         "count": frame["count"],
         "hint": frame["hint"],
@@ -97,12 +101,12 @@ class Console:
                 if (!['head_rgb','left_wrist_rgb','right_wrist_rgb'].every(
                     id => $(id).complete && $(id).naturalWidth))
                     return false;
-                const {command_id, scene_id, scene_name, task_type, instruction, target_label,
-                       task_status, phase, active_arm, ee, ee_rpy_deg, hand, tactile, lift_cm,
-                       lift_goal_cm, held, held_by, lifted, in_tray, message, count} = current;
-                return {command_id, scene_id, scene_name, task_type, instruction, target_label,
-                        task_status, phase, active_arm, ee, ee_rpy_deg, hand, tactile, lift_cm,
-                        lift_goal_cm, held, held_by, lifted, in_tray, message, count,
+                const {command_id, scene_id, scene_name, instruction, target_label,
+                       task_status, phase, active_arm, ee, ee_rpy_deg, basket_pos, hand, tactile,
+                       lift_cm, lift_goal_cm, held, held_by, lifted, in_basket, message, count} = current;
+                return {command_id, scene_id, scene_name, instruction, target_label,
+                        task_status, phase, active_arm, ee, ee_rpy_deg, basket_pos, hand, tactile,
+                        lift_cm, lift_goal_cm, held, held_by, lifted, in_basket, message, count,
                         hint: $('hint').textContent};
             }""",
             arg=[previous, expected],
@@ -244,7 +248,7 @@ def run_steps(console, decide, limit, stats):
     )
     if status == "Success":
         console.page.screenshot(path=console.directory / "success.png")
-        return f"Success · {frame.get('target_label', '目标物体')}抓取完成"
+        return f"Success · {frame.get('target_label', '目标方块')}已放入蓝色篮子"
     if status in ("Failed", "Collision"):
         raise RuntimeError(f"{status} · {frame['message']}")
     raise RuntimeError(f"已完成 {limit} 步，达到本次上限")

@@ -1,4 +1,4 @@
-"""Tabletop dexterous cube-grasping benchmark scenes for Marvin M6 + Wuji Hand 2."""
+"""Tabletop dexterous cube-into-basket benchmark scenes for Marvin M6 + Wuji Hand 2."""
 
 from dataclasses import dataclass
 
@@ -15,10 +15,11 @@ TABLE = (0.20, 0.0, 0.56, 1.10)  # (cx, cy, size_x, size_y)
 # Tabletop 2D map bounds (x_min, y_min, x_max, y_max) in world metres.
 BOUNDS = (-0.20, -0.62, 0.54, 0.62)
 
-# Target tray inner dimensions for tabletop pick-and-place scenes.
-TRAY_INNER = (0.20, 0.20)
-TRAY_WALL = 0.012
-TRAY_DEPTH = 0.030
+# Open-top blue tabletop basket dimensions (in metres).
+BASKET_INNER = (0.16, 0.16)
+BASKET_WALL = 0.012
+BASKET_FLOOR_THICKNESS = 0.008
+BASKET_DEPTH = 0.055
 
 COLORS = {
     "orange": (0.90, 0.42, 0.12),
@@ -74,11 +75,10 @@ class ObjectSpec:
 class SceneSpec:
     id: int
     name: str
-    task_type: str  # "lift" or "place"
     instruction: str
-    preferred_arm: str  # "right", "left", or "either"
+    preferred_arm: str  # "right" or "left"
     objects: tuple[ObjectSpec, ...]
-    tray_xy: tuple[float, float] | None = None
+    basket_xy: tuple[float, float]
 
     @property
     def target(self) -> ObjectSpec:
@@ -88,60 +88,59 @@ class SceneSpec:
 SCENES: tuple[SceneSpec, ...] = (
     SceneSpec(
         id=1,
-        name="单物抓取 · 橙色方块",
-        task_type="lift",
-        instruction="使用右灵巧手抓取桌上的橙色小方块并稳定抬起至少 8 cm。",
+        name="单物入篮 · 橙色方块",
+        instruction="使用右灵巧手抓取桌上的橙色小方块，抬起并放入蓝色篮子中。",
         preferred_arm="right",
-        objects=(ObjectSpec(slot=0, color="orange", xy=(0.14, -0.16), is_target=True),),
+        objects=(ObjectSpec(slot=0, color="orange", xy=(0.12, -0.19), is_target=True),),
+        basket_xy=(0.22, -0.01),
     ),
     SceneSpec(
         id=2,
-        name="单物抓取 · 蓝色方块",
-        task_type="lift",
-        instruction="使用右灵巧手抓取桌上的蓝色小方块并稳定抬起至少 8 cm。",
+        name="单物入篮 · 蓝色方块",
+        instruction="使用右灵巧手抓取桌上的蓝色小方块，抬起并放入蓝色篮子中。",
         preferred_arm="right",
-        objects=(ObjectSpec(slot=1, color="blue", xy=(0.14, -0.14), is_target=True),),
+        objects=(ObjectSpec(slot=1, color="blue", xy=(0.12, -0.18), is_target=True),),
+        basket_xy=(0.23, 0.00),
     ),
     SceneSpec(
         id=3,
-        name="左手抓取 · 绿色方块",
-        task_type="lift",
-        instruction="使用左灵巧手抓取桌面左侧的绿色小方块并稳定抬起至少 8 cm。",
+        name="左手入篮 · 绿色方块",
+        instruction="使用左灵巧手抓取桌面左侧的绿色小方块，抬起并放入蓝色篮子中。",
         preferred_arm="left",
-        objects=(ObjectSpec(slot=0, color="green", xy=(0.14, 0.16), is_target=True),),
+        objects=(ObjectSpec(slot=0, color="green", xy=(0.12, 0.19), is_target=True),),
+        basket_xy=(0.22, 0.01),
     ),
     SceneSpec(
         id=4,
-        name="多物分拣 · 抓取红色方块",
-        task_type="lift",
-        instruction="桌上有三个小方块，请识别并抓取红色方块，稳定抬起至少 8 cm。",
+        name="多物分拣入篮 · 红色方块",
+        instruction="桌上有三个小方块，请用右灵巧手抓取红色方块并放入蓝色篮子中。",
         preferred_arm="right",
         objects=(
-            ObjectSpec(slot=0, color="red", xy=(0.14, -0.16), is_target=True),
-            ObjectSpec(slot=1, color="blue", xy=(0.16, 0.00), is_target=False),
-            ObjectSpec(slot=2, color="green", xy=(0.14, 0.16), is_target=False),
+            ObjectSpec(slot=0, color="red", xy=(0.11, -0.20), is_target=True),
+            ObjectSpec(slot=1, color="blue", xy=(0.10, -0.06), is_target=False),
+            ObjectSpec(slot=2, color="green", xy=(0.11, 0.18), is_target=False),
         ),
+        basket_xy=(0.24, 0.01),
     ),
     SceneSpec(
         id=5,
-        name="多物分拣 · 抓取蓝色方块",
-        task_type="lift",
-        instruction="桌上有三个小方块，请使用左灵巧手抓取左侧的蓝色方块并抬起至少 8 cm。",
+        name="多物分拣入篮 · 蓝色方块",
+        instruction="桌上有三个小方块，请用左灵巧手抓取左侧的蓝色方块并放入蓝色篮子中。",
         preferred_arm="left",
         objects=(
-            ObjectSpec(slot=1, color="blue", xy=(0.14, 0.16), is_target=True),
-            ObjectSpec(slot=0, color="orange", xy=(0.16, 0.00), is_target=False),
-            ObjectSpec(slot=2, color="yellow", xy=(0.14, -0.16), is_target=False),
+            ObjectSpec(slot=1, color="blue", xy=(0.11, 0.20), is_target=True),
+            ObjectSpec(slot=0, color="orange", xy=(0.10, 0.06), is_target=False),
+            ObjectSpec(slot=2, color="yellow", xy=(0.11, -0.18), is_target=False),
         ),
+        basket_xy=(0.24, -0.01),
     ),
     SceneSpec(
         id=6,
-        name="桌面搬运 · 放入蓝色托盘",
-        task_type="place",
-        instruction="抓取右侧橙色小方块，搬运并稳妥放入桌面左侧的蓝色托盘内。",
+        name="远距入篮 · 橙色方块",
+        instruction="抓取右侧橙色小方块，越过篮沿并稳妥放入桌面远处的蓝色篮子中。",
         preferred_arm="right",
-        objects=(ObjectSpec(slot=0, color="orange", xy=(0.14, -0.17), is_target=True),),
-        tray_xy=(0.15, 0.14),
+        objects=(ObjectSpec(slot=0, color="orange", xy=(0.12, -0.20), is_target=True),),
+        basket_xy=(0.23, 0.00),
     ),
 )
 
@@ -153,7 +152,7 @@ def get_scene(scene_id: int) -> SceneSpec:
 
 
 def set_layout(model: mujoco.MjModel, data: mujoco.MjData, scene_id: int) -> SceneSpec:
-    """Position active cubes and target tray for the chosen tabletop benchmark scene."""
+    """Position active cubes and the blue basket for the chosen tabletop benchmark scene."""
     spec = get_scene(scene_id)
     active = {obj.slot: obj for obj in spec.objects}
     for slot, (geom_name, joint_name, _, _) in enumerate(OBJECT_SLOTS):
@@ -175,21 +174,9 @@ def set_layout(model: mujoco.MjModel, data: mujoco.MjData, scene_id: int) -> Sce
             model.geom_conaffinity[geom_id] = 0
         data.qvel[vadr : vadr + 6] = 0.0
 
-    tray_mocap = model.body("target_tray").mocapid[0]
-    tray_geoms = ("tray_floor", "tray_x-1", "tray_x1", "tray_y-1", "tray_y1")
-    if spec.tray_xy is not None:
-        data.mocap_pos[tray_mocap] = (spec.tray_xy[0], spec.tray_xy[1], TOP)
-        for gname in tray_geoms:
-            gid = model.geom(gname).id
-            model.geom_contype[gid] = 1
-            model.geom_conaffinity[gid] = 3
-    else:
-        data.mocap_pos[tray_mocap] = (-5.0, 0.0, -5.0)
-        for gname in tray_geoms:
-            gid = model.geom(gname).id
-            model.geom_contype[gid] = 0
-            model.geom_conaffinity[gid] = 0
-    data.mocap_quat[tray_mocap] = (1.0, 0.0, 0.0, 0.0)
+    basket_mocap = model.body("basket").mocapid[0]
+    data.mocap_pos[basket_mocap] = (spec.basket_xy[0], spec.basket_xy[1], TOP)
+    data.mocap_quat[basket_mocap] = (1.0, 0.0, 0.0, 0.0)
     return spec
 
 
@@ -199,7 +186,6 @@ def scene_info(scene_id: int = 1) -> dict:
         "scene_id": spec.id,
         "scenes": [{"id": s.id, "name": s.name} for s in SCENES],
         "name": spec.name,
-        "task_type": spec.task_type,
         "instruction": spec.instruction,
         "preferred_arm": spec.preferred_arm,
         "table": TABLE,
@@ -220,21 +206,17 @@ def scene_info(scene_id: int = 1) -> dict:
             }
             for o in spec.objects
         ],
-        "tray": (
-            {
-                "center": [spec.tray_xy[0], spec.tray_xy[1], TOP],
-                "inner": list(TRAY_INNER),
-                "depth": TRAY_DEPTH,
-                "wall": TRAY_WALL,
-            }
-            if spec.tray_xy is not None
-            else None
-        ),
+        "basket": {
+            "floor": [spec.basket_xy[0], spec.basket_xy[1], TOP + BASKET_FLOOR_THICKNESS],
+            "inner": list(BASKET_INNER),
+            "depth": BASKET_DEPTH,
+            "wall": BASKET_WALL,
+        },
     }
 
 
 def add_scene(spec: mujoco.MjSpec) -> None:
-    """Add tabletop, lighting, reusable cube slots, and mocap target tray."""
+    """Add tabletop, lighting, reusable cube slots, and mocap open-top blue basket."""
     world = spec.worldbody
     spec.option.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
     spec.option.impratio = 20
@@ -313,35 +295,37 @@ def add_scene(spec: mujoco.MjSpec) -> None:
             conaffinity=3,
         )
 
-    tray = world.add_body(name="target_tray", mocap=True, pos=[-5.0, 0.0, -5.0])
-    iw, id_ = TRAY_INNER
-    wall = TRAY_WALL
-    depth = TRAY_DEPTH
-    tray.add_geom(
-        name="tray_floor",
+    # Open-top blue basket placed on the tabletop (repositioned per scene via mocap).
+    basket = world.add_body(name="basket", mocap=True, pos=[0.17, 0.0, TOP])
+    iw, id_ = BASKET_INNER
+    wall = BASKET_WALL
+    floor_t = BASKET_FLOOR_THICKNESS
+    depth = BASKET_DEPTH
+    basket.add_geom(
+        name="basket_floor",
         type=mujoco.mjtGeom.mjGEOM_BOX,
-        pos=[0, 0, 0.004],
-        size=[iw / 2 + wall, id_ / 2 + wall, 0.004],
-        rgba=[0.30, 0.64, 0.94, 1.0],
-        friction=[1.2, 0.005, 0.001],
+        pos=[0, 0, floor_t / 2],
+        size=[iw / 2 + wall, id_ / 2 + wall, floor_t / 2],
+        rgba=[0.35, 0.68, 0.96, 1.0],
+        friction=[1.3, 0.005, 0.001],
         contype=1,
         conaffinity=3,
     )
-    rim = [0.10, 0.40, 0.78, 1.0]
+    rim = [0.10, 0.39, 0.78, 1.0]
     for sign in (-1, 1):
-        tray.add_geom(
-            name=f"tray_x{sign}",
+        basket.add_geom(
+            name=f"basket_x{sign}",
             type=mujoco.mjtGeom.mjGEOM_BOX,
-            pos=[sign * (iw + wall) / 2, 0, 0.004 + depth / 2],
+            pos=[sign * (iw + wall) / 2, 0, floor_t + depth / 2],
             size=[wall / 2, id_ / 2 + wall, depth / 2],
             rgba=rim,
             contype=1,
             conaffinity=3,
         )
-        tray.add_geom(
-            name=f"tray_y{sign}",
+        basket.add_geom(
+            name=f"basket_y{sign}",
             type=mujoco.mjtGeom.mjGEOM_BOX,
-            pos=[0, sign * (id_ + wall) / 2, 0.004 + depth / 2],
+            pos=[0, sign * (id_ + wall) / 2, floor_t + depth / 2],
             size=[iw / 2, wall / 2, depth / 2],
             rgba=rim,
             contype=1,
