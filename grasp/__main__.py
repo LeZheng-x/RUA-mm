@@ -148,7 +148,7 @@ def auto_agent(port):
     ]
     if not shutil.which("ffmpeg"):
         command.extend(["--with", "imageio-ffmpeg"])
-    command.extend(["python", "-m", "grasp_agent", "--port", str(port)])
+    command.extend(["python", "-m", "grasp_agent", "--task", "mobile", "--port", str(port)])
     if config.SHOW_BROWSER and DESKTOP:
         command.append("--show")
     print("自动启动视觉智能体 · A* 导航", flush=True)
@@ -243,9 +243,32 @@ def simulate(server, session, renderer, sync_viewer, agent=None):
         time.sleep(max(0, deadline - time.monotonic()))
 
 
-def main():
+def _extract_task(argv=None):
+    pre = argparse.ArgumentParser(add_help=False)
+    pre.add_argument("--task", choices=config.TASKS, default=None)
+    known, rest = pre.parse_known_args(argv)
+    return config.active_task(known.task), rest
+
+
+def main(argv=None):
+    try:
+        task, rest = _extract_task(argv)
+    except ValueError as exc:
+        sys.exit(f"任务配置无效 · {exc}")
+    if task == "dexterous":
+        from dexterous.console import main as dexterous_main
+
+        return dexterous_main(rest)
+
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--task", choices=config.TASKS, default=task,
+        help="切换任务（mobile=移动操作，dexterous=灵巧手抓取），默认读取 config.TASK / RUA_TASK",
+    )
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument(
+        "--scene", type=int, help=f"覆盖 config.py 的 MOBILE_SCENE_ID（1 至 {len(LAYOUTS)}）"
+    )
     parser.add_argument(
         "--agent_auto", "--agent-auto", action="store_true",
         help="启动控制台后自动运行视觉智能体，默认在后台录制浏览器画面",
@@ -262,7 +285,7 @@ def main():
         default=DESKTOP,
         help="Open a separate third-person MuJoCo window (default on desktop)",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(rest)
     grasp_mode = args.grasp_mode or (config.AGENT_GRASP_MODE if args.agent_auto else "direct")
     if grasp_mode not in ("direct", "s0"):
         parser.error('config.py 中的 AGENT_GRASP_MODE 必须为 "direct" 或 "s0"')
@@ -274,11 +297,11 @@ def main():
             target = Target.parse(config.S0_TARGET)
         except ValueError as exc:
             parser.error(f"config.py 中的 S0_TARGET 无效 · {exc}")
-    scene_id = config.SCENE_ID
+    scene_id = args.scene if args.scene is not None else config.MOBILE_SCENE_ID
     try:
         layout_boxes(scene_id)
     except ValueError:
-        parser.error(f"config.py 中的 SCENE_ID 必须是 1 到 {len(LAYOUTS)} 的整数")
+        parser.error(f"config.py 中的 MOBILE_SCENE_ID 必须是 1 到 {len(LAYOUTS)} 的整数")
     print(f"场景 {scene_id:02} · {LAYOUTS[scene_id - 1][0]}", flush=True)
     path = args.checkpoint or max(
         ROOT.glob("runs/navigation/*/latest.pt"), key=lambda p: p.stat().st_mtime_ns, default=None

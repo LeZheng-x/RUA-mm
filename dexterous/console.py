@@ -1,0 +1,263 @@
+"""Launch the Marvin M6 + Dual Wuji Hand 2 web console: rl/.venv/bin/python -m grasp."""
+
+import argparse
+import base64
+import io
+import json
+import os
+import queue
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+if sys.platform.startswith("linux"):
+    os.environ.setdefault("MUJOCO_GL", "egl")
+
+import mujoco
+from PIL import Image
+
+import config
+from dexterous.control import DT, Session
+from dexterous.model import CAMERAS, ROOT, build_model
+from dexterous.observer import observe
+from dexterous.recording import Recording
+from dexterous.scene import SCENES, get_scene, scene_info
+
+WEB = Path(__file__).with_name("web")
+DESKTOP = sys.platform in ("win32", "darwin") or bool(
+    os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+)
+FILES = {
+    "/": ("index.html", "text/html"),
+    "/style.css": ("style.css", "text/css"),
+    "/app.js": ("app.js", "text/javascript"),
+}
+
+
+def frame(renderer, session):
+    state = session.state()
+    for name in CAMERAS:
+        renderer.update_scene(session.data, camera=name)
+        buffer = io.BytesIO()
+        Image.fromarray(renderer.render()).save(buffer, format="JPEG", quality=88)
+        state[name] = base64.b64encode(buffer.getvalue()).decode("ascii")
+    return json.dumps(state).encode()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def respond(self, body, mime="application/json", status=200):
+        self.send_response(status)
+        self.send_header("Content-Type", mime + "; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path in FILES:
+            name, mime = FILES[self.path]
+            self.respond((WEB / name).read_bytes(), mime)
+        elif self.path == "/scene":
+            self.respond(self.server.scene)
+        elif self.path == "/frame":
+            self.server.last_view = time.monotonic()
+            self.respond(self.server.frame)
+        else:
+            self.send_error(404)
+
+    def do_POST(self):
+        if self.path not in ("/preview", "/command", "/record/start", "/record/stop", "/record/pause"):
+            return self.send_error(400)
+        if self.headers.get_content_type() != "application/json":
+            return self.send_error(400)
+        try:
+            length = int(self.headers["Content-Length"])
+            if not 0 < length <= 512:
+                raise ValueError
+            cmd = json.loads(self.rfile.read(length))
+            if self.path.startswith("/record/"):
+                if not isinstance(cmd, dict) or not isinstance(cmd.get("run_id"), str):
+                    raise ValueError
+                recorder = self.server.recording
+                if self.path == "/record/start":
+                    recorder.start(cmd["run_id"])
+                    return self.respond(b"{}")
+                if self.path == "/record/stop":
+                    count = recorder.stop(cmd["run_id"])
+                else:
+                    count = recorder.pause(cmd["run_id"])
+                return self.respond(json.dumps({"frames": count}).encode())
+            if not isinstance(cmd, dict) or not isinstance(cmd.get("action"), str):
+                raise TypeError
+            for key in ("expected_id", "agent_model", "preview_id", "arm"):
+                if key in cmd and cmd[key] is not None and not isinstance(cmd[key], str):
+                    raise TypeError
+        except RuntimeError as exc:
+            return self.respond(json.dumps({"error": str(exc)}).encode(), status=500)
+        except (TypeError, KeyError, ValueError, OverflowError):
+            return self.send_error(400)
+
+        result = queue.Queue(1)
+        args = dict(
+            action=cmd["action"],
+            fine=cmd.get("fine") is True,
+            arm=cmd.get("arm"),
+            expected_id=cmd.get("expected_id"),
+            agent_model=cmd.get("agent_model"),
+        )
+        if self.path == "/command":
+            args.update(scene_id=cmd.get("scene_id"), preview_id=cmd.get("preview_id"))
+        self.server.commands.put((self.path, args, result))
+        receipt = result.get()
+        self.respond(json.dumps(receipt).encode(), status=400 if receipt["error"] else 200)
+
+
+@contextmanager
+def auto_agent(port):
+    """Run the Playwright visual agent in its own uv environment."""
+    command = ["uv", "run", "--no-project", "--with", "playwright"]
+    if not shutil.which("ffmpeg"):
+        command.extend(["--with", "imageio-ffmpeg"])
+    command.extend(["python", "-m", "grasp_agent", "--task", "dexterous", "--port", str(port)])
+    if config.SHOW_BROWSER and DESKTOP:
+        command.append("--show")
+    print("自动启动双臂灵巧手视觉智能体", flush=True)
+    try:
+        process = subprocess.Popen(command, cwd=ROOT, start_new_session=os.name == "posix")
+    except FileNotFoundError:
+        sys.exit("找不到 uv，请安装 uv 并确认可以从终端运行")
+    try:
+        yield process
+    finally:
+        if process.poll() is None:
+            if os.name == "posix":
+                process.send_signal(signal.SIGINT)
+            try:
+                process.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                if os.name == "posix":
+                    os.killpg(process.pid, signal.SIGKILL)
+                else:
+                    process.kill()
+                process.wait()
+
+
+def run(server, session, *, viewer, agent_auto=False):
+    with (
+        mujoco.Renderer(session.model, height=480, width=640) as renderer,
+        observe(session, viewer) as sync_viewer,
+    ):
+        server.commands = queue.Queue()
+        server.recording = Recording(session.model)
+        server.frame = frame(renderer, session)
+        server.scene = json.dumps(scene_info(session.scene_id)).encode()
+        server.last_view = 0
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        print(f"RUA Dexterous  http://127.0.0.1:{server.server_port}", flush=True)
+        if sync_viewer:
+            print("第三视角 · 左键旋转，右键平移，滚轮缩放，F8 复位视角", flush=True)
+        try:
+            if agent_auto:
+                with auto_agent(server.server_port) as agent:
+                    simulate(server, session, renderer, sync_viewer, agent)
+            else:
+                simulate(server, session, renderer, sync_viewer)
+        finally:
+            server.shutdown()
+            server.recording.stop()
+
+
+def simulate(server, session, renderer, sync_viewer, agent=None):
+    tick = 0
+    deadline = time.monotonic()
+    preview_start = None
+    while True:
+        if agent is not None and agent.poll() is not None:
+            if agent.returncode:
+                print("智能体已退出，控制台可继续手动操作。按 Ctrl+C 关闭仿真。", flush=True)
+            else:
+                print("智能体已完成，按 Ctrl+C 关闭仿真。", flush=True)
+            agent = None
+        while not server.commands.empty():
+            path, args, result = server.commands.get()
+            try:
+                if path == "/preview":
+                    preview_id = session.preview(**args)
+                    preview_start = time.monotonic()
+                    result.put({"error": None, "preview_id": preview_id})
+                    continue
+                command_id = session.command(**args)
+            except ValueError as exc:
+                result.put({"error": str(exc)})
+            else:
+                if session.agent_action:
+                    start = preview_start if args["preview_id"] else None
+                    server.recording.begin_action(session.data, start)
+                preview_start = None
+                if args["action"] == "scene":
+                    server.scene = json.dumps(scene_info(session.scene_id)).encode()
+                    server.frame = frame(renderer, session)
+                result.put({"error": None, "command_id": command_id})
+        if preview_start is not None and time.monotonic() - preview_start > 10:
+            session.agent_preview = None
+            preview_start = None
+        session.tick()
+        server.recording.sample(session.data)
+        if sync_viewer:
+            sync_viewer()
+        tick += 1
+        if tick % 4 == 0 and time.monotonic() - server.last_view < 1:
+            server.frame = frame(renderer, session)
+        deadline = max(deadline + DT, time.monotonic() - DT)
+        time.sleep(max(0, deadline - time.monotonic()))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--task", choices=config.TASKS, default="dexterous",
+        help="切换任务（mobile=移动操作，dexterous=灵巧手抓取），默认读取 config.TASK / RUA_TASK",
+    )
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument(
+        "--scene", type=int, help=f"覆盖 config.py 的 DEXTEROUS_SCENE_ID（1 至 {len(SCENES)}）"
+    )
+    parser.add_argument(
+        "--agent_auto", "--agent-auto", action="store_true",
+        help="启动控制台后自动运行视觉智能体，默认在后台录制浏览器画面",
+    )
+    parser.add_argument(
+        "--viewer",
+        action=argparse.BooleanOptionalAction,
+        default=DESKTOP,
+        help="Open a separate third-person MuJoCo window (default on desktop)",
+    )
+    args = parser.parse_args(argv)
+    scene_id = args.scene if args.scene is not None else config.DEXTEROUS_SCENE_ID
+    try:
+        spec = get_scene(scene_id)
+    except ValueError as exc:
+        parser.error(f"DEXTEROUS_SCENE_ID 无效 · {exc}")
+    print(f"场景 {spec.id:02} · {spec.name}", flush=True)
+    model = build_model()
+    try:
+        with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+            session = Session(model, scene_id=scene_id)
+            run(server, session, viewer=args.viewer, agent_auto=args.agent_auto)
+    except ValueError as exc:
+        parser.error(str(exc))
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

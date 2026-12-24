@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RUA · Marvin 双臂灵巧手桌面抓取</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg width="30" height="32" viewBox="0 0 36 38" fill="none" stroke="currentColor" stroke-width="3.3" stroke-linejoin="round">
+      <path d="M18 3 33 11.5 18 20 3 11.5Z M3 12v15l15 8.5L33 27v-9l-9 5M18 20v15"/>
+    </svg>RUA
+  </div>
+  <div class="title"><h1>Marvin 双臂 · Wuji Hand 2</h1></div>
+  <label class="sceneLabel">场景 <select id="scene" aria-label="场景" title="切换场景会重置当前回合"></select></label>
+  <div class="taskLabel">状态 <strong id="phase" role="status">Grasp</strong></div>
+  <div class="agentLabel" hidden>Agent <strong id="agentModel"></strong></div>
+  <div class="live"><i></i><span id="status">连接仿真</span></div>
+  <div class="counter"><span>步数</span> <b id="count">0</b></div>
+  <button data-action="reset" class="reset"><span>↺</span> 重置</button>
+</header>
+<main>
+  <div class="workspace">
+    <div id="feeds">
+      <button class="feed" aria-label="放大头部全景相机">
+        <img id="head_rgb" alt="头部全景相机">
+        <span>头部全景</span><em>CAM 01</em>
+      </button>
+      <button class="feed" aria-label="放大左腕相机">
+        <img id="left_wrist_rgb" alt="左腕相机">
+        <span>左腕视角</span><em>CAM 02</em>
+      </button>
+      <button class="feed" aria-label="放大右腕相机">
+        <img id="right_wrist_rgb" alt="右腕相机">
+        <span>右腕视角</span><em>CAM 03</em>
+      </button>
+    </div>
+    <section class="telemetry">
+      <div class="plan">
+        <div class="heading">
+          <h2>桌面工作区俯视图</h2>
+          <div class="legend">
+            <span class="lg-left">左手 L</span>
+            <span class="lg-right">右手 R</span>
+            <span class="lg-target">目标物</span>
+            <span class="lg-tray">篮子</span>
+          </div>
+        </div>
+        <svg id="map" role="img" aria-label="桌面双臂灵巧手俯视图">
+          <defs>
+            <pattern id="grid" patternUnits="userSpaceOnUse" width="10" height="10">
+              <path d="M10 0H0V10" stroke="#d5e2df" stroke-width="0.45" fill="none"/>
+            </pattern>
+          </defs>
+          <rect id="gridArea" fill="url(#grid)"/>
+          <g id="tableLayer"></g>
+          <g id="basketLayer"></g>
+          <g id="objectsLayer"></g>
+          <g id="eeLeft" class="ee-marker">
+            <circle r="3.4" fill="#0b7a72" stroke="#fff" stroke-width="0.9"/>
+            <text y="1.3" text-anchor="middle" font-size="3.6" font-weight="700" fill="#fff">L</text>
+          </g>
+          <g id="eeRight" class="ee-marker">
+            <circle r="3.4" fill="#2c5aa0" stroke="#fff" stroke-width="0.9"/>
+            <text y="1.3" text-anchor="middle" font-size="3.6" font-weight="700" fill="#fff">R</text>
+          </g>
+        </svg>
+        <div class="axisNote">坐标方向：+X 向前（桌深） · +Y 向左 · +Z 向上</div>
+      </div>
+      <div class="sensors">
+        <div class="heading">
+          <h2>传感器与任务状态</h2>
+          <span class="liftBadge">抬升 <b id="liftVal">0.0</b> cm · <span id="basketBadge">未入篮</span></span>
+        </div>
+        <p id="hint">使用双臂末端位姿控制与 Wuji 2 代灵巧手抓取小方块并放入蓝色篮子。</p>
+        <div class="handCards">
+          <div class="handCard" id="cardLeft" data-side="left">
+            <div class="cardHead">
+              <strong>左臂 · 左灵巧手 (L)</strong>
+              <span class="contactPill" id="contactLeft">0 指接触</span>
+            </div>
+            <div class="eeRow">末端 XYZ <code id="eeTextLeft">—</code></div>
+            <div class="eeRow">姿态 RPY <code id="rpyTextLeft">—</code></div>
+            <div class="barRow">
+              <span>张开度</span>
+              <div class="barTrack"><div class="barFill" id="openBarLeft"></div></div>
+              <b id="openTextLeft">100%</b>
+            </div>
+            <div class="tactileGrid" id="tactileLeft"></div>
+          </div>
+          <div class="handCard" id="cardRight" data-side="right">
+            <div class="cardHead">
+              <strong>右臂 · 右灵巧手 (R)</strong>
+              <span class="contactPill" id="contactRight">0 指接触</span>
+            </div>
+            <div class="eeRow">末端 XYZ <code id="eeTextRight">—</code></div>
+            <div class="eeRow">姿态 RPY <code id="rpyTextRight">—</code></div>
+            <div class="barRow">
+              <span>张开度</span>
+              <div class="barTrack"><div class="barFill right" id="openBarRight"></div></div>
+              <b id="openTextRight">100%</b>
+            </div>
+            <div class="tactileGrid" id="tactileRight"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+  <section class="panel">
+    <div class="heading">
+      <h2>原子动作控制</h2>
+      <small>无 S0 · 纯原子接口</small>
+    </div>
+    <div class="armTabs" role="tablist" aria-label="选择活动手臂">
+      <button id="armLeft" role="tab" aria-pressed="false">左臂 (L)<kbd>Tab</kbd></button>
+      <button id="armRight" role="tab" aria-pressed="true">右臂 (R)<kbd>Tab</kbd></button>
+    </div>
+    <div class="steps" role="group" aria-label="步长档位">
+      <button id="normal" aria-pressed="true">标准 · 3cm / 10° / 20%</button>
+      <button id="fine" aria-pressed="false">微调 · 1cm / 3° / 5%</button>
+    </div>
+    <div id="controls"></div>
+    <button data-action="stop" class="stop"><span></span>停止并保持<kbd>空格</kbd></button>
+  </section>
+</main>
+<div id="toast" role="alert" hidden></div>
+</body>
+</html>

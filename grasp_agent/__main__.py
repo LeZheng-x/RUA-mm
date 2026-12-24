@@ -255,10 +255,28 @@ def run_steps(console, decide, planner, limit, stats):
     raise RuntimeError(f"已完成 {limit} 步，达到本次上限")
 
 
-def main():
-    from playwright.sync_api import Error, sync_playwright
+def _extract_task(argv=None):
+    pre = argparse.ArgumentParser(add_help=False)
+    pre.add_argument("--task", choices=config.TASKS, default=None)
+    known, rest = pre.parse_known_args(argv)
+    return config.active_task(known.task), rest
+
+
+def main(argv=None):
+    try:
+        task, rest = _extract_task(argv)
+    except ValueError as exc:
+        sys.exit(f"任务配置无效 · {exc}")
+    if task == "dexterous":
+        from dexterous.agent import main as dexterous_main
+
+        return dexterous_main(rest)
 
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--task", choices=config.TASKS, default=task,
+        help="切换任务（mobile=移动操作，dexterous=灵巧手抓取），默认读取 config.TASK / RUA_TASK",
+    )
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument(
         "--relay", help="本地决策接口，例如 http://127.0.0.1:8766/decide"
@@ -274,13 +292,14 @@ def main():
     parser.add_argument(
         "--snapshot", action="store_true", help="仅截图和保存输入，不请求模型"
     )
-    args = parser.parse_args()
+    args = parser.parse_args(rest)
     if args.max_steps < 1 or args.timeout < 1:
         parser.error("步数和超时必须大于 0")
     if args.ask_key and (args.relay or args.snapshot):
         parser.error(
             "--ask-key 仅用于直接调用模型。使用 --relay 时请在中转进程中设置密钥"
         )
+    from playwright.sync_api import Error, sync_playwright
     try:
         if args.ask_key:
             relay.prompt_key()

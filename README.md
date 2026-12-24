@@ -1,8 +1,57 @@
 # RUA
 
-Robot-use Agent for Mobile Manipulation
+Robot-use Agent for Mobile Manipulation & Dexterous Manipulation
+
+## 快速开始与任务切换
+
+在仓库根目录的 [config.py](config.py) 中，通过 `TASK` 一键切换当前执行的任务（无需切换分支）：
+
+```python
+TASK = "mobile"        # "mobile" = 移动操作（Z1 Tracer 导航 + 抓取入篮）；"dexterous" = 灵巧手抓取（Marvin M6 双臂 + 双 Wuji Hand 2）
+ACTIVE_PROFILE = "vllm"  # 可选 vllm、qwen4、kimi、minicpm、gpt、deepseek、deepseek_relay
+MOBILE_SCENE_ID = 18     # 移动操作场景（1 至 20）
+DEXTEROUS_SCENE_ID = 1   # 灵巧手抓取场景（1 至 6）
+SHOW_BROWSER = False
+```
+
+统一启动命令（自动按 `config.TASK` 分发；也可用 `RUA_TASK` 环境变量或 `--task mobile|dexterous` 单次覆盖）：
+
+```bash
+# 启动网页控制台 + 第三视角 MuJoCo 窗口
+rl/.venv/bin/python -m grasp
+
+# 自动启动仿真、控制台和视觉智能体（后台录屏）
+rl/.venv/bin/python -m grasp --agent_auto
+
+# 单次覆盖任务（不改 config.py）
+rl/.venv/bin/python -m grasp --task dexterous --agent_auto
+rl/.venv/bin/python -m grasp --task mobile --agent_auto
+
+# 原生 MuJoCo 键盘演示（同样读取 config.TASK，支持 --task 覆盖）
+rl/.venv/bin/python simulate.py
+```
+
+- **移动操作（`TASK = "mobile"`）**：内置已训练好的 S0 视觉伺服抓取模型 [checkpoints/s0/servo.pt](checkpoints/s0/servo.pt)（验证集 30/30 成功），`AGENT_GRASP_MODE = "s0"` 开箱即用，无需重新训练。
+- **灵巧手抓取（`TASK = "dexterous"`）**：Marvin M6 7-DoF 双臂 + 官方双 Wuji Hand 2 五指灵巧手（含五指 + 手掌触觉传感、头部全景与双掌侧腕部相机、6 个桌面抓取入篮场景），由视觉大模型以纯原子动作闭环操控。也可直接运行 `rl/.venv/bin/python -m dexterous [--agent_auto]`。
+
+## 灵巧手桌面抓取（Marvin M6 + 双 Wuji Hand 2）
+
+将 [config.py](config.py) 的 `TASK` 设为 `"dexterous"`，或运行时传 `--task dexterous`：
+
+```bash
+rl/.venv/bin/python -m grasp --task dexterous --scene 1 --agent_auto
+# 原生 MuJoCo 窗口键盘演示
+rl/.venv/bin/python simulate.py --task dexterous --scene 1
+```
+
+内置 6 个桌面小方块抓取入篮场景（`DEXTEROUS_SCENE_ID = 1..6`）：
+`1` 单物入篮·橙色方块、`2` 单物入篮·蓝色方块、`3` 左手入篮·绿色方块、`4` 多物分拣入篮·红色方块、`5` 多物分拣入篮·蓝色方块、`6` 远距入篮·橙色方块。
+
+灵巧手控制台快捷键：`Tab` 切换左/右臂，`E/C/A/D/Q/Z` 末端三轴平移，`T/Y/U/I/O/P` 末端三轴旋转，`F/G` 灵巧手完全张开/合拢抓取，`空格` 急停保持，`Home` 重置场景。
 
 ## S0 端到端视觉伺服抓取
+
+仓库已内置预训练权重 [checkpoints/s0/servo.pt](checkpoints/s0/servo.pt)（`config.py` 中 `S0_CHECKPOINT` 默认指向该文件，无需重新训练即可直接运行移动操作 S0 模式）。如需自行采集数据、训练或评测：
 
 机器人从抓取桌前开始，底盘保持停靠。上层只传 `{"color":"blue","shape":"cylinder"}`。训练、验证和回放均使用本地 MuJoCo，无需网页、模型 API 或导航。新环境先在仓库根目录执行 `uv sync --project rl --locked`。
 
@@ -59,16 +108,17 @@ rl/.venv/bin/python train_grasp.py --checkpoint "$checkpoint" --seed 2038 --eval
 
 当前只训练固定相机、固定桌高和有限摆放范围。物体直立，高 16 厘米、宽 6 厘米，同一布局内每种组合至多一个。在线抓取入篮可在逐步控制与 S2→S0 两种方式间切换，S0 控制器共享这里的 RGB 视觉伺服策略。
 
-## 抓取入篮
+## 移动操作：抓取入篮
 
-在仓库根目录的 [config.py](config.py) 选择模型配置和启动场景。例如用 MiniCPM 测试场景 18。
+在仓库根目录的 [config.py](config.py) 将 `TASK` 设为 `"mobile"`，选择模型配置和启动场景：
 
 ```python
-ACTIVE_PROFILE = "minicpm"  # 可选 minicpm、kimi、gpt、deepseek、deepseek_relay
-AGENT_GRASP_MODE = "s0"    # 可选 direct、s0
+TASK = "mobile"
+ACTIVE_PROFILE = "vllm"   # 可选 vllm、qwen4、kimi、minicpm、gpt、deepseek、deepseek_relay
+AGENT_GRASP_MODE = "s0"   # 可选 direct、s0（默认使用内置 checkpoints/s0/servo.pt）
 S0_TARGET = {"color": "orange", "shape": "cylinder"}
-SCENE_ID = 18               # 1 至 20，编号和名称见 config.py
-SHOW_BROWSER = False        # 改为 True 可在桌面显示智能体浏览器
+MOBILE_SCENE_ID = 18      # 1 至 20，编号和名称见 config.py
+SHOW_BROWSER = False      # 改为 True 可在桌面显示智能体浏览器
 ```
 
 修改后重新启动。网页、MuJoCo 第三视角和智能体从同一场景开始，`simulate.py --grasp` 也读取该编号。网页切换场景只影响当前运行。
@@ -141,6 +191,8 @@ uv run --no-project --with playwright python -m grasp_agent --snapshot
 
 | ACTIVE_PROFILE | 调用方式 | 配置项 |
 | --- | --- | --- |
+| `"vllm"` | 本地 vLLM 服务 | `VLLM_BASE_URL`、`VLLM_MODEL`（`VLLM_API_KEY` 可留空，`VLLM_ENABLE_THINKING` 默认 `False`） |
+| `"qwen4"` | QwenCloud 国际站（ap-southeast-1） | 填写 `DASHSCOPE_API_KEY`，默认 `DASHSCOPE_BASE_URL = "https://ap-southeast-1.maas.qwencloudapi.com/compatible-mode/v1"`、`DASHSCOPE_MODEL = "qwen4-max"`（`DASHSCOPE_ENABLE_THINKING` 默认 `False`） |
 | `"kimi"` | [Kimi 官方直连](https://platform.kimi.com/docs/api/overview) | 填写 `MOONSHOT_API_KEY`，默认 `MOONSHOT_BASE_URL = "https://api.moonshot.cn/v1"`、`MOONSHOT_MODEL = "kimi-k3.1-pro"` |
 | `"minicpm"` | ModelBest 直连 | 填写 `MODELBEST_API_KEY`，默认 `MODELBEST_BASE_URL = "https://api.modelbest.cn/v1"`、`MODELBEST_MODEL = "MiniCPM-V-4.7-1B"` |
 | `"gpt"` | 当前 OpenAI 兼容服务 | `OPENAI_BASE_URL`、`OPENAI_MODEL`、`OPENAI_API_KEY` |

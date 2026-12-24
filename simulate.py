@@ -67,8 +67,34 @@ def draw_points(scene: mujoco.MjvScene, points: np.ndarray) -> None:
         )
 
 
-def main() -> None:
+def _extract_task(argv=None):
+    import config
+
+    pre = argparse.ArgumentParser(add_help=False)
+    pre.add_argument("--task", choices=config.TASKS, default=None)
+    known, rest = pre.parse_known_args(argv)
+    return config.active_task(known.task), rest
+
+
+def main(argv=None) -> None:
+    import sys
+
+    import config
+
+    try:
+        task, rest = _extract_task(argv)
+    except ValueError as exc:
+        sys.exit(f"任务配置无效 · {exc}")
+    if task == "dexterous":
+        from dexterous.simulate import main as dexterous_main
+
+        return dexterous_main(rest)
+
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--task", choices=config.TASKS, default=task,
+        help="切换任务（mobile=移动操作，dexterous=灵巧手抓取），默认读取 config.TASK / RUA_TASK",
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--viewer", dest="viewer", action="store_true", help="Open the viewer (default)"
@@ -77,10 +103,11 @@ def main() -> None:
         "--headless", dest="viewer", action="store_false", help="Run without a window"
     )
     parser.add_argument("--grasp", action="store_true", help="Use the tabletop grasp scene")
+    parser.add_argument("--scene", type=int, help="覆盖 config.py 的 MOBILE_SCENE_ID（仅用于 --grasp）")
     parser.set_defaults(viewer=True)
     parser.add_argument("--frames", type=int, help="Scan count (unlimited in viewer, one headless)")
     parser.add_argument("--output", type=Path, help="Write the last complete scan to a .npz file")
-    args = parser.parse_args()
+    args = parser.parse_args(rest)
     if args.frames is not None and args.frames < 1:
         parser.error("--frames must be positive")
     if args.output and args.output.suffix != ".npz":
@@ -97,17 +124,17 @@ def main() -> None:
     model = build_model(grasp=args.grasp)
     data = mujoco.MjData(model)
     mujoco.mj_resetDataKeyframe(model, data, model.key("home").id)
+    scene_id = args.scene if args.scene is not None else config.MOBILE_SCENE_ID
     if args.grasp:
-        from config import SCENE_ID
         from grasp.scene import set_layout
 
-        set_layout(data, SCENE_ID)
+        set_layout(data, scene_id)
     mujoco.mj_forward(model, data)
     sensor = Mid360(model)
     if args.grasp:
         from grasp.task import PickPlace
 
-        task = PickPlace(model)
+        task_eval = PickPlace(model)
 
     keyboard = Keyboard()
     controller = Teleop(model)
@@ -143,9 +170,9 @@ def main() -> None:
                     show = keyboard.show_guide
                 controller.update(data, keys, action, dt)
                 if args.grasp and action == glfw.KEY_HOME:
-                    set_layout(data, SCENE_ID)
+                    set_layout(data, scene_id)
                     mujoco.mj_forward(model, data)
-                    task.reset()
+                    task_eval.reset()
                 if guide_visible != show:
                     if show:
                         viewer.set_texts(OVERLAY)
@@ -170,9 +197,9 @@ def main() -> None:
                 break
             mujoco.mj_step(model, data, nstep=tick_steps)
             mujoco.mj_forward(model, data)
-            if args.grasp and not task.success:
-                task.update(data)
-                if task.success:
+            if args.grasp and not task_eval.success:
+                task_eval.update(data)
+                if task_eval.success:
                     print("任务成功，圆柱已放入篮子。", flush=True)
             steps += tick_steps
             if viewer:

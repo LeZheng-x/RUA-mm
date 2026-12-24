@@ -4,6 +4,7 @@ import argparse
 import base64
 import json
 import os
+import re
 import struct
 from getpass import getpass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -160,6 +161,60 @@ def command(decision, planner, expected_id):
     return cmd
 
 
+def _parse_json_reply(text):
+    if not isinstance(text, str):
+        raise ValueError("模型返回内容不是文本")
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.S).strip()
+    return json.loads(cleaned)
+
+
+def _read_sse_completion(response):
+    """Aggregate an OpenAI-compatible SSE stream (e.g. Qwen4-Max enable_thinking=True)."""
+    content_parts = []
+    reasoning_parts = []
+    final_usage = None
+    for raw_line in response:
+        line = raw_line.decode("utf-8", errors="replace").strip()
+        if not line or not line.startswith("data:"):
+            continue
+        payload = line[5:].strip()
+        if payload == "[DONE]":
+            break
+        chunk = json.loads(payload)
+        if isinstance(chunk.get("usage"), dict):
+            final_usage = chunk["usage"]
+        choices = chunk.get("choices") or []
+        if not choices:
+            continue
+        delta = choices[0].get("delta") or {}
+        if isinstance(delta.get("reasoning_content"), str):
+            reasoning_parts.append(delta["reasoning_content"])
+        if isinstance(delta.get("content"), str):
+            content_parts.append(delta["content"])
+    message = {"content": "".join(content_parts)}
+    if reasoning_parts:
+        message["reasoning_content"] = "".join(reasoning_parts)
+    result = {"choices": [{"message": message}]}
+    if final_usage is not None:
+        result["usage"] = final_usage
+    return result
+
+
+def _parse_bool(value, default=False):
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    text = str(value).strip().lower()
+    if text in ("1", "true", "yes", "on"):
+        return True
+    if text in ("0", "false", "no", "off"):
+        return False
+    raise ValueError(f"布尔配置值无效: {value!r}")
+
+
 class ModelAuthError(RuntimeError):
     def __init__(self, sent):
         self.sent = sent
@@ -195,7 +250,12 @@ def post(url, body, key=None, timeout=90, *, via_relay=False, calls=None, on_mod
 
     try:
         with urlopen(req, timeout=timeout) as response:
-            return read_relay(response) if via_relay else json.load(response)
+            if via_relay:
+                return read_relay(response)
+            ctype = (response.headers.get("Content-Type") or "").lower()
+            if body.get("stream") or "text/event-stream" in ctype:
+                return _read_sse_completion(response)
+            return json.load(response)
     except HTTPError as exc:
         if via_relay:
             read_relay(exc)
@@ -237,11 +297,18 @@ def prompt_key():
 # The provider selects the endpoint and key together, even for a relayed model.
 # profile -> (provider, model setting, default base URL, default model)
 PROFILES = {
+    "qwen4": (
+        "DASHSCOPE",
+        "DASHSCOPE_MODEL",
+        "https://ap-southeast-1.maas.qwencloudapi.com/compatible-mode/v1",
+        "qwen4-max",
+    ),
     "gpt": ("OPENAI", "OPENAI_MODEL", "", ""),
     "kimi": ("MOONSHOT", "MOONSHOT_MODEL", "https://api.moonshot.cn/v1", "kimi-k3.1-pro"),
     "deepseek": ("DEEPSEEK", "DEEPSEEK_MODEL", "https://api.deepseek.com", "deepseek-flash"),
     "deepseek_relay": ("OPENAI", "DEEPSEEK_RELAY_MODEL", "", "deepseek-flash"),
     "minicpm": ("MODELBEST", "MODELBEST_MODEL", "https://api.modelbest.cn/v1", "MiniCPM-V-4.7-1B"),
+    "vllm": ("VLLM", "VLLM_MODEL", "", ""),
 }
 
 
@@ -271,7 +338,7 @@ def settings():
     key = _prompted_key or os.getenv(key_name, local_key).strip()
     if key.lower().startswith("bearer "):
         key = key[7:].strip()
-    if provider != "OPENAI" and not key:
+    if provider not in ("OPENAI", "VLLM") and not key:
         raise RuntimeError(f"请在 grasp_agent/local_config.py 填写 {key_name}")
     if key and (not key.isascii() or not key.isprintable() or " " in key):
         raise ValueError(f"{key_name} 格式无效，请只填写服务商的密钥")
@@ -310,13 +377,40 @@ def decide(observation, calls=None, *, on_prompt=None):
         {"role": "user", "content": content},
     ]
     body = {"model": model, "messages": messages}
-    if active_profile() == "kimi" and model == "kimi-k3.1-pro":
+    profile = active_profile()
+    if profile == "kimi" and model == "kimi-k3.1-pro":
         effort = os.getenv(
             "MOONSHOT_REASONING_EFFORT", getattr(local_config, "MOONSHOT_REASONING_EFFORT", "low")
         )
-        if effort not in ("low", "high", "max"):
-            raise ValueError("MOONSHOT_REASONING_EFFORT 请选择 low、high 或 max")
+        if effort not in ("none", "low", "high", "max"):
+            raise ValueError("MOONSHOT_REASONING_EFFORT 请选择 none、low、high 或 max")
         body["reasoning_effort"] = effort
+    if profile == "qwen4":
+        raw_thinking = os.getenv(
+            "DASHSCOPE_ENABLE_THINKING",
+            getattr(local_config, "DASHSCOPE_ENABLE_THINKING", False),
+        )
+        enable_thinking = _parse_bool(raw_thinking, default=False)
+        body["enable_thinking"] = enable_thinking
+        if enable_thinking:
+            body["stream"] = True
+            body["stream_options"] = {"include_usage": True}
+    if profile in ("deepseek", "deepseek_relay"):
+        raw_ds_thinking = os.getenv(
+            "DEEPSEEK_THINKING",
+            getattr(local_config, "DEEPSEEK_THINKING", "disabled"),
+        )
+        ds_thinking = str(raw_ds_thinking).strip().lower()
+        if ds_thinking not in ("disabled", "enabled"):
+            raise ValueError("DEEPSEEK_THINKING 请选择 disabled 或 enabled")
+        body["thinking"] = {"type": ds_thinking}
+    if profile == "vllm":
+        raw_vllm_thinking = os.getenv(
+            "VLLM_ENABLE_THINKING",
+            getattr(local_config, "VLLM_ENABLE_THINKING", False),
+        )
+        vllm_thinking = _parse_bool(raw_vllm_thinking, default=False)
+        body["chat_template_kwargs"] = {"enable_thinking": vllm_thinking}
     if "grasp" in actions:
         correction = (
             '只返回一个 JSON，包含 "action":"grasp" 和 "target":{"color":...,"shape":...}，'
@@ -334,7 +428,7 @@ def decide(observation, calls=None, *, on_prompt=None):
             ),
         })
         body["temperature"] = 0
-    if os.getenv("RUA_JSON_MODE", "1") != "0":
+    if os.getenv("RUA_JSON_MODE", "1") != "0" and not body.get("enable_thinking"):
         body["response_format"] = {"type": "json_object"}
     # Repair invalid output once against the same observation, without executing anything.
     for attempt in range(2):
@@ -357,7 +451,7 @@ def decide(observation, calls=None, *, on_prompt=None):
             calls[-1] = usage(result)
         try:
             reply = result["choices"][0]["message"]["content"]
-            return validate(json.loads(reply), actions)
+            return validate(_parse_json_reply(reply), actions)
         except (ValueError, TypeError, IndexError, KeyError) as exc:
             if attempt:
                 raise ValueError("模型连续两次未返回有效离散动作") from exc
@@ -424,16 +518,32 @@ class Relay(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--task", choices=config.TASKS, default=None,
+        help="切换任务（mobile=移动操作，dexterous=灵巧手抓取），默认读取 config.TASK / RUA_TASK",
+    )
     parser.add_argument("--ask-key", action="store_true", help="启动时隐藏输入模型密钥")
     args = parser.parse_args()
     try:
+        task = config.active_task(args.task)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if task == "dexterous":
+        from dexterous import relay as active_relay
+        banner = "RUA Dexterous · POST http://127.0.0.1:8766/decide"
+    else:
+        active_relay = None
+        banner = "RUA · POST http://127.0.0.1:8766/decide"
+    try:
         if args.ask_key:
-            prompt_key()
-        print(f"决策模型 · {settings()[1]}", flush=True)
+            (active_relay.prompt_key if active_relay else prompt_key)()
+        model_name = (active_relay.settings if active_relay else settings)()[1]
+        print(f"决策模型 · {model_name}", flush=True)
     except (RuntimeError, ValueError, EOFError) as exc:
         parser.error(str(exc))
-    with ThreadingHTTPServer(("127.0.0.1", 8766), Relay) as server:
-        print("RUA · POST http://127.0.0.1:8766/decide", flush=True)
+    handler = active_relay.Relay if active_relay else Relay
+    with ThreadingHTTPServer(("127.0.0.1", 8766), handler) as server:
+        print(banner, flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
