@@ -7,7 +7,8 @@ Robot-use Agent for Mobile Manipulation & Dexterous Manipulation
 在仓库根目录的 [config.py](config.py) 中，通过 `TASK` 一键切换当前执行的任务（无需切换分支）：
 
 ```python
-TASK = "mobile"        # "mobile" = 移动操作（Z1 Tracer 导航 + 抓取入篮）；"dexterous" = 灵巧手抓取（Marvin M6 双臂 + 双 Wuji Hand 2）
+TASK = "mobile"          # "mobile" = 移动操作（Z1 Tracer 导航 + 抓取入篮）；"dexterous" = 灵巧手抓取（Marvin M6 双臂 + 双 Wuji Hand 2）
+OBS_MODE = "camera"      # "camera" = 纯相机拼接图（推荐，去网页 UI 噪声）；"console" = 完整网页截图 1280×800
 ACTIVE_PROFILE = "vllm"  # 可选 vllm、qwen4、kimi、minicpm、gpt、deepseek、deepseek_relay
 MOBILE_SCENE_ID = 18     # 移动操作场景（1 至 20）
 DEXTEROUS_SCENE_ID = 1   # 灵巧手抓取场景（1 至 6）
@@ -191,7 +192,7 @@ uv run --no-project --with playwright python -m grasp_agent --snapshot
 
 | ACTIVE_PROFILE | 调用方式 | 配置项 |
 | --- | --- | --- |
-| `"vllm"` | 本地 vLLM 服务 | `VLLM_BASE_URL`、`VLLM_MODEL`（`VLLM_API_KEY` 可留空，`VLLM_ENABLE_THINKING` 默认 `False`） |
+| `"vllm"` | 本地 vLLM 服务 | `VLLM_BASE_URL`、`VLLM_MODEL`（`VLLM_API_KEY` 可留空，`VLLM_ENABLE_THINKING` 默认 `"auto"`：移动操作仅在 `grasp_ready` 异色识别步自动开启思考，其余步及灵巧手关闭） |
 | `"qwen4"` | QwenCloud 国际站（ap-southeast-1） | 填写 `DASHSCOPE_API_KEY`，默认 `DASHSCOPE_BASE_URL = "https://ap-southeast-1.maas.qwencloudapi.com/compatible-mode/v1"`、`DASHSCOPE_MODEL = "qwen4-max"`（`DASHSCOPE_ENABLE_THINKING` 默认 `False`） |
 | `"kimi"` | [Kimi 官方直连](https://platform.kimi.com/docs/api/overview) | 填写 `MOONSHOT_API_KEY`，默认 `MOONSHOT_BASE_URL = "https://api.moonshot.cn/v1"`、`MOONSHOT_MODEL = "kimi-k3.1-pro"` |
 | `"minicpm"` | ModelBest 直连 | 填写 `MODELBEST_API_KEY`，默认 `MODELBEST_BASE_URL = "https://api.modelbest.cn/v1"`、`MODELBEST_MODEL = "MiniCPM-V-4.7-1B"` |

@@ -25,6 +25,8 @@ except ModuleNotFoundError as exc:
     local_config = SimpleNamespace()
 
 SIZE = (1280, 800)
+CAMERA_SIZE = (1440, 360)
+VALID_SIZES = (SIZE, CAMERA_SIZE)
 ARMS = ("left", "right")
 _prompted_key = None
 
@@ -73,8 +75,34 @@ PROMPT = """你操控 Marvin M6 人形双臂 + 双 Wuji 2 代五指灵巧手，�
 5. 保持夹持，将手平移到蓝色篮子正上方（使 ee_cm 对齐 basket_cm 的 X、Y），确认方块在篮口中央后执行 open 张开灵巧手，让方块落入篮子并静止。"""
 
 
-def system_prompt(state=None):
-    return PROMPT
+CAMERA_PROMPT = """你操控 Marvin M6 人形双臂 + 双 Wuji 2 代五指灵巧手，完成桌面小方块抓取入篮任务。
+每次收到的图像是三路原始相机水平拼接图（不含网页界面或俯视图）：左图为 CAM 1 头部全景（head_rgb），中图为 CAM 2 左腕视角（left_wrist_rgb），右图为 CAM 3 右腕视角（right_wrist_rgb）。
+双臂末端位姿（ee_cm、ee_rpy_deg）、篮子坐标（basket_cm）、灵巧手张开度与五指触觉传感读数均在文本 state JSON 中提供。
+历史按执行时间从早到晚排列。当前系统仅提供原子动作接口（无底层技能模型）。
+每轮只返回一个 JSON 对象，严格使用 {"arm":"right","action":"forward","fine":false} 这样的格式：
+- arm 只能是 "left" 或 "right"；
+- action 只能是本轮 actions 列表中的英文键名；
+- fine 只能是布尔值 true 或 false（open 和 close 必须用 fine=false）。
+不要输出解释、额外字段、计划或多步动作。
+
+坐标与动作约定（世界坐标系）：
+- +X 为向前（桌深方向），+Y 为向左，+Z 为向上。桌面高度 76 cm，桌面小方块边长 4.8 cm（中心高度约 78.4 cm）。
+- 桌面蓝色篮子内尺寸 15 × 15 cm、篮深 5.5 cm（篮沿高度约 82.3 cm），中心位置见状态中的 basket_cm。
+- 灵巧手默认手掌朝向桌面（-Z）、手指朝前（+X）。腕部相机位于手腕掌侧，画面上方为手掌与五指、下方为桌面与方块/篮子；在腕部相机中，方块偏画面左侧需向左移（left/+Y），偏画面右侧需向右移（right/-Y）。
+- 末端位置 (ee_cm.left / ee_cm.right) 为手掌抓取中心坐标，ee_rpy_deg 为相对初姿的滚转/俯仰/偏航角（度）。
+- fine=false 时：末端平移 3 cm、末端旋转 10°、灵巧手 widen/narrow 变化 20%。
+- fine=true 时：末端平移 1 cm、末端旋转 3°、灵巧手 widen/narrow 变化 5%。
+
+操作步骤（必须将目标方块抓取并稳妥放入蓝色篮子才算成功）：
+1. 根据头部全景中目标方块在桌面左右位置选择更近的一只手（左侧方块用 left，右侧方块用 right）。
+2. 先保持灵巧手张开，结合头部全景、对应腕部相机和 ee_cm 将所选灵巧手平移到目标方块正上方（对齐 X、Y），再逐步执行 down 下降至 Z≈80 cm 左右。
+3. 通过对应腕部相机（上方手掌、下方方块）确认方块正对五指与手掌正下方后，执行 close 合拢五指抓住方块，确认 held=true。若 close 后 held 仍为 false，说明手掌偏离方块，必须先 open 再根据腕部画面偏移调整 X/Y，不要原地重复开合。
+4. 抓稳后连续执行 up 抬升方块，确保方块高过蓝色篮沿（lifted=true，末端 Z≥88 cm）。
+5. 保持夹持，将手平移到蓝色篮子正上方（使 ee_cm 对齐 basket_cm 的 X、Y），确认方块在篮口中央后执行 open 张开灵巧手，让方块落入篮子并静止。"""
+
+
+def system_prompt(state=None, obs_mode="console"):
+    return CAMERA_PROMPT if obs_mode == "camera" else PROMPT
 
 
 def available(state):
@@ -309,9 +337,11 @@ def decide(observation, calls=None, *, on_prompt=None):
     if (
         not raw.startswith(b"\x89PNG\r\n\x1a\n")
         or len(raw) < 24
-        or struct.unpack(">II", raw[16:24]) != SIZE
+        or struct.unpack(">II", raw[16:24]) not in VALID_SIZES
     ):
-        raise ValueError("需要 1280×800 PNG 截图")
+        raise ValueError("需要 1280×800 控制台截图或 1440×360 纯相机拼接 PNG")
+    img_size = struct.unpack(">II", raw[16:24])
+    obs_mode = observation.get("obs_mode") or ("camera" if img_size == CAMERA_SIZE else "console")
     state = observation["state"]
     if not isinstance(state, dict) or state.get("task_status") not in ("Grasp", "Lift", "Place"):
         raise ValueError("仅接受活动任务的观测")
@@ -327,7 +357,7 @@ def decide(observation, calls=None, *, on_prompt=None):
         {"type": "image_url", "image_url": {"url": "data:image/png;base64," + image}},
     ]
     messages = [
-        {"role": "system", "content": system_prompt(state)},
+        {"role": "system", "content": system_prompt(state, obs_mode=obs_mode)},
         {"role": "user", "content": content},
     ]
     body = {"model": model, "messages": messages}
@@ -366,9 +396,12 @@ def decide(observation, calls=None, *, on_prompt=None):
     if profile == "vllm":
         raw_vllm_thinking = os.getenv(
             "VLLM_ENABLE_THINKING",
-            getattr(local_config, "VLLM_ENABLE_THINKING", False),
+            getattr(local_config, "VLLM_ENABLE_THINKING", "auto"),
         )
-        vllm_thinking = _parse_bool(raw_vllm_thinking, default=False)
+        if raw_vllm_thinking is None or str(raw_vllm_thinking).strip().lower() == "auto":
+            vllm_thinking = False
+        else:
+            vllm_thinking = _parse_bool(raw_vllm_thinking, default=False)
         body["chat_template_kwargs"] = {"enable_thinking": vllm_thinking}
 
     correction = (

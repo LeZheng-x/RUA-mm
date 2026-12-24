@@ -117,8 +117,45 @@ class Console:
         handle.dispose()
         return frame
 
+    def _capture_camera_stitch(self):
+        data_url = self.page.evaluate(
+            """() => {
+                const cams = [
+                    ['head_rgb', 'CAM 1: head_rgb'],
+                    ['left_wrist_rgb', 'CAM 2: left_wrist_rgb'],
+                    ['right_wrist_rgb', 'CAM 3: right_wrist_rgb'],
+                ];
+                const tw = 480, th = 360;
+                const canvas = document.createElement('canvas');
+                canvas.width = tw * cams.length;
+                canvas.height = th;
+                const ctx = canvas.getContext('2d');
+                ctx.font = 'bold 14px sans-serif';
+                cams.forEach(([id, label], i) => {
+                    const img = $(id);
+                    const x = i * tw;
+                    ctx.drawImage(img, x, 0, tw, th);
+                    const w = ctx.measureText(label).width + 16;
+                    ctx.fillStyle = 'rgba(15, 25, 24, 0.75)';
+                    ctx.fillRect(x + 8, 8, w, 24);
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fillText(label, x + 16, 25);
+                    if (i > 0) {
+                        ctx.fillStyle = '#ffffff';
+                        ctx.fillRect(x - 1, 0, 2, th);
+                    }
+                });
+                return canvas.toDataURL('image/png');
+            }"""
+        )
+        return data_url.split(",", 1)[1]
+
     def observe(self, frame, history):
-        image = self.page.screenshot(type="png", scale="css")
+        obs_mode = config.active_obs_mode()
+        if obs_mode == "camera":
+            image_b64 = self._capture_camera_stitch()
+        else:
+            image_b64 = base64.b64encode(self.page.screenshot(type="png", scale="css")).decode("ascii")
         valid = self.page.evaluate(
             """frame => current.command_id === frame.command_id && current.ready &&
                 current.phase === frame.phase && current.task_status === frame.task_status &&
@@ -128,7 +165,8 @@ class Console:
         if not valid:
             raise RuntimeError("截图时控制状态改变，已停止")
         return {
-            "image": base64.b64encode(image).decode("ascii"),
+            "image": image_b64,
+            "obs_mode": obs_mode,
             "state": summary(frame),
             "history": list(history),
         }
