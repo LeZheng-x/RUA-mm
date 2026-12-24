@@ -8,9 +8,10 @@ import mujoco
 import numpy as np
 
 from dexterous.controls import DualArmTeleop
+from dexterous.model import SIDES
 from dexterous.scene import OBJECT_SLOTS, get_scene, set_layout
 from dexterous.task import LIFT_THRESHOLD, TabletopGrasp
-from dexterous.model import SIDES
+from rl.dexterous.skill import DexterousGoal, DexterousTarget
 
 DT = 0.02  # 50 Hz control loop
 
@@ -44,12 +45,13 @@ ATOMIC_ACTIONS = set(EE_DIRECTIONS) | set(EE_ROTATIONS) | set(HAND_ACTIONS)
 
 
 class Session:
-    """Single-clock tabletop dexterous manipulation session (atomic actions only, no S0)."""
+    """Single-clock tabletop dexterous manipulation session (atomic actions + optional S0)."""
 
-    def __init__(self, model: mujoco.MjModel, *, scene_id: int = 1):
+    def __init__(self, model: mujoco.MjModel, *, scene_id: int = 1, servo=None):
         self.model = model
         self.data = mujoco.MjData(model)
         self.teleop = DualArmTeleop(model)
+        self.servo = servo
         self.scene_id = scene_id
         self.scene = get_scene(scene_id)
         self.task = TabletopGrasp(model, self.scene)
@@ -57,6 +59,8 @@ class Session:
         self.reset()
 
     def reset(self):
+        if self.servo is not None:
+            self.servo.cancel()
         mujoco.mj_resetDataKeyframe(self.model, self.data, self.model.key("home").id)
         self.scene = set_layout(self.model, self.data, self.scene_id)
         mujoco.mj_forward(self.model, self.data)
@@ -64,7 +68,7 @@ class Session:
         self.task.configure(self.scene)
         self.pending.clear()
         self.mode = "manual"
-        self.message = "等待操作"
+        self.message = "S0 抓取已就绪" if self.servo else "等待操作"
         self.fault = None
         self.in_contact = False
         self.count = 0
@@ -76,6 +80,8 @@ class Session:
         self.release_until = 0.0
 
     def stop(self, message: str = "已停止"):
+        if self.servo is not None:
+            self.servo.cancel()
         self.pending.clear()
         self.mode = "manual"
         for side in SIDES:
@@ -95,6 +101,17 @@ class Session:
             and (self.data.time >= self.release_until or self.task.success or bool(self.fault))
         )
 
+    @property
+    def s0_ready(self) -> bool:
+        return bool(
+            self.servo
+            and self.ready
+            and not self.task.held
+            and not self.task.lifted
+            and not self.task.success
+            and not self.fault
+        )
+
     def _check_agent(self, expected_id: str | None):
         if expected_id != self.command_id:
             raise ValueError("控制已被接管，丢弃过期决策")
@@ -107,10 +124,34 @@ class Session:
             raise ValueError("手臂必须为 left 或 right")
         return chosen
 
+    def _parse_s0_goal(self, arm: str | None, target, expected_id: str | None) -> DexterousGoal:
+        if not self.s0_ready:
+            raise ValueError("灵巧手 S0 当前未就绪，请先重置场景或停止当前动作")
+        chosen_arm = self._validate_arm(arm)
+        if target is None and expected_id is None:
+            t = self.scene.target
+            return DexterousGoal(arm=chosen_arm, target=DexterousTarget(color=t.color, shape=t.shape))
+        return DexterousGoal.parse(chosen_arm, target)
+
     def preview(self, action: str, fine: bool = False, arm: str | None = None, *,
-                expected_id: str, agent_model: str | None = None) -> str:
+                expected_id: str, agent_model: str | None = None, target=None) -> str:
         """Publish a display-only click animation sequence without moving the robot."""
         self._check_agent(expected_id)
+        if action == "grasp":
+            if fine:
+                raise ValueError("S0 抓取指令必须使用 fine=false")
+            goal = self._parse_s0_goal(arm, target, expected_id)
+            self.agent_preview = {
+                "id": uuid4().hex,
+                "action": "grasp",
+                "arm": goal.arm,
+                "fine": False,
+                "target": {"color": goal.target.color, "shape": goal.target.shape},
+                "model": agent_model,
+            }
+            return self.agent_preview["id"]
+        if target is not None:
+            raise ValueError("仅 S0 抓取接受语义目标")
         if action not in ATOMIC_ACTIONS:
             raise ValueError("没有对应的原子动作按钮")
         chosen_arm = self._validate_arm(arm)
@@ -127,17 +168,40 @@ class Session:
 
     def command(self, action: str, fine: bool = False, arm: str | None = None,
                 scene_id: int | None = None, expected_id: str | None = None,
-                agent_model: str | None = None, preview_id: str | None = None) -> str:
+                agent_model: str | None = None, preview_id: str | None = None,
+                target=None) -> str:
         if expected_id is not None or preview_id is not None:
             self._check_agent(expected_id)
-        chosen_arm = self._validate_arm(arm) if action in ATOMIC_ACTIONS else None
+        s0_goal = None
+        if action == "grasp":
+            if fine:
+                raise ValueError("S0 抓取指令必须使用 fine=false")
+            s0_goal = self._parse_s0_goal(arm, target, expected_id)
+            chosen_arm = s0_goal.arm
+            norm_target = {"color": s0_goal.target.color, "shape": s0_goal.target.shape}
+        else:
+            if target is not None:
+                raise ValueError("仅 S0 抓取接受语义目标")
+            chosen_arm = self._validate_arm(arm) if action in ATOMIC_ACTIONS else None
+            norm_target = None
         if preview_id is not None:
             preview = self.agent_preview
             if not preview or preview["id"] != preview_id:
                 raise ValueError("点击预览已失效，丢弃过期决策")
-            if (action, fine, chosen_arm) != (preview["action"], preview["fine"], preview["arm"]):
+            if (action, fine, chosen_arm, norm_target) != (
+                preview["action"], preview["fine"], preview["arm"], preview.get("target")
+            ):
                 raise ValueError("指令与点击预览不一致")
-        self._command(action, fine, chosen_arm, scene_id)
+        if s0_goal is not None:
+            self.fault = None
+            self.pending.clear()
+            self.active_arm = s0_goal.arm
+            self.servo.start(s0_goal)
+            self.mode = "servo"
+            self.message = f"S0 · {s0_goal.label}并放入蓝色篮子"
+            self.count += 1
+        else:
+            self._command(action, fine, chosen_arm, scene_id)
         self.agent_preview = None
         self.command_id = uuid4().hex
         self.agent_action = (
@@ -145,6 +209,8 @@ class Session:
             if expected_id is not None
             else None
         )
+        if self.agent_action and norm_target is not None:
+            self.agent_action["target"] = norm_target
         if self.agent_action and agent_model:
             self.agent_action["model"] = agent_model
         self.quiet_ticks = 0
@@ -220,7 +286,12 @@ class Session:
         self.fault = fault
 
     def tick(self):
-        if self.pending:
+        if self.mode == "servo" and self.servo is not None:
+            try:
+                self.servo.control(self.teleop, self.data)
+            except ValueError as exc:
+                self._fail(str(exc), "Failed")
+        elif self.pending:
             self._execute_pending()
         m, d = self.model, self.data
         substeps = round(DT / m.opt.timestep)
@@ -233,12 +304,18 @@ class Session:
         mujoco.mj_forward(m, d)
         was_held = self.task.held
         self.task.update(d)
-        if was_held and self.task.lifted and not self.task.held:
+        if self.mode == "servo" and self.servo is not None:
+            try:
+                if self.servo.complete(self.task):
+                    self.stop(f"S0 已完成 · {self.scene.target.label}已放入蓝色篮子")
+            except ValueError as exc:
+                self._fail(str(exc), "Failed")
+        if was_held and self.task.lifted and not self.task.held and self.mode != "servo":
             self.release_until = float(d.time) + 1.2
         if self.task.dropped and not self.fault:
             self._fail("目标物体掉落桌面，请重置场景", "Failed")
         arm_and_hand_vel = float(np.max(np.abs(d.qvel[:54])))
-        if not self.pending and arm_and_hand_vel < 0.05:
+        if self.mode == "manual" and not self.pending and arm_and_hand_vel < 0.05:
             self.quiet_ticks += 1
         else:
             self.quiet_ticks = 0
@@ -316,8 +393,20 @@ class Session:
             "in_basket": self.task.inside_basket,
             "success": self.task.success,
             "mode": self.mode,
+            "grasp_mode": "s0" if self.servo else "direct",
+            "s0_ready": self.s0_ready,
+            "s0_target": (
+                {
+                    "arm": self.servo.goal.arm,
+                    "color": self.servo.goal.target.color,
+                    "shape": self.servo.goal.target.shape,
+                    "label": self.servo.goal.label,
+                }
+                if self.servo and self.servo.goal is not None
+                else None
+            ),
             "message": self.message,
             "count": self.count,
             "time": float(d.time),
-            "busy": bool(self.pending),
+            "busy": bool(self.pending) or self.mode == "servo",
         }

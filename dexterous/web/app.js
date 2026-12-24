@@ -118,8 +118,8 @@ function notice(text) {
   toastTimer = setTimeout(() => { $("toast").hidden = true; }, 3000);
 }
 
-async function send(action, scene_id) {
-  const button = buttons[action];
+async function send(action, scene_id, extra) {
+  const button = action === "grasp" ? $("s0Run") : buttons[action];
   if (button) {
     button.classList.add("pulse");
     setTimeout(() => button.classList.remove("pulse"), 150);
@@ -128,8 +128,9 @@ async function send(action, scene_id) {
     const payload = {
       action,
       arm: activeArm,
-      fine: (action === "open" || action === "close") ? false : fine,
+      fine: (action === "open" || action === "close" || action === "grasp") ? false : fine,
       scene_id,
+      ...(extra || {}),
     };
     const response = await fetch("/command", {
       method: "POST",
@@ -142,6 +143,10 @@ async function send(action, scene_id) {
     notice("指令发送失败，请检查本地仿真连接");
   }
 }
+
+$("s0Run").onclick = () => {
+  send("grasp", undefined, { target: { color: $("s0Color").value, shape: "cube" } });
+};
 
 document.querySelectorAll("[data-action]").forEach(b => {
   b.onclick = () => send(b.dataset.action);
@@ -329,15 +334,20 @@ function updateSensors(s) {
 // Agent click preview animation (synchronizes Playwright screencast & MuJoCo video).
 let completedPreview = null;
 async function showAgentAction(preview) {
-  const { action, fine: precise, arm } = preview;
+  const { action, fine: precise, arm, target } = preview;
   const targets = [];
   if (arm && arm !== activeArm) {
     targets.push($(arm === "left" ? "armLeft" : "armRight"));
   }
-  if (action !== "open" && action !== "close" && fine !== precise) {
-    targets.push($(precise ? "fine" : "normal"));
+  if (action === "grasp") {
+    if (target?.color && $("s0Color")) $("s0Color").value = target.color;
+    if ($("s0Run") && !$("s0Box").hidden) targets.push($("s0Run"));
+  } else {
+    if (action !== "open" && action !== "close" && fine !== precise) {
+      targets.push($(precise ? "fine" : "normal"));
+    }
+    if (buttons[action]) targets.push(buttons[action]);
   }
-  if (buttons[action]) targets.push(buttons[action]);
   if (!targets.length) {
     completedPreview = preview.id;
     return;
@@ -396,7 +406,16 @@ function update(s) {
   }
   if (!current || s.time < current.time || (s.count === 0 && current.count)) {
     setArm(s.active_arm || "right");
+    const targetObj = (s.objects || []).find(o => o.is_target);
+    if (targetObj && $("s0Color")) $("s0Color").value = targetObj.color;
   }
+  const hasS0 = s.grasp_mode === "s0";
+  $("s0Box").hidden = !hasS0;
+  $("panelMode").textContent = hasS0 ? "S2→S0 高频闭环 · 50 Hz" : "无 S0 · 纯原子接口";
+  $("s0Run").disabled = !s.s0_ready;
+  $("s0Run").textContent = s.mode === "servo"
+    ? ("S0 执行中 · " + (s.s0_target?.label || "抓取入篮"))
+    : "调用 S0 高频抓取入篮";
   if (s.success && !current?.success) {
     notice("任务成功 · " + s.target_label + "已放入蓝色篮子");
   }

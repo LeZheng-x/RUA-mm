@@ -112,8 +112,21 @@
   </div>
   <section class="panel">
     <div class="heading">
-      <h2>原子动作控制</h2>
-      <small>无 S0 · 纯原子接口</small>
+      <h2 id="panelTitle">动作控制</h2>
+      <small id="panelMode">S0 视觉伺服 · 原子控制</small>
+    </div>
+    <div class="s0Box" id="s0Box" hidden>
+      <div class="s0Row">
+        <span>S0 目标</span>
+        <select id="s0Color" aria-label="S0 目标颜色">
+          <option value="orange">橙色方块</option>
+          <option value="blue">蓝色方块</option>
+          <option value="green">绿色方块</option>
+          <option value="red">红色方块</option>
+          <option value="yellow">黄色方块</option>
+        </select>
+      </div>
+      <button id="s0Run" class="s0Btn" type="button">调用 S0 高频抓取入篮</button>
     </div>
     <div class="armTabs" role="tablist" aria-label="选择活动手臂">
       <button id="armLeft" role="tab" aria-pressed="false">左臂 (L)<kbd>Tab</kbd></button>

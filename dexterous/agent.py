@@ -20,7 +20,7 @@ from . import relay
 
 
 def summary(frame):
-    return {
+    state = {
         "scene_id": frame["scene_id"],
         "scene_name": frame.get("scene_name"),
         "instruction": frame.get("instruction"),
@@ -50,6 +50,10 @@ def summary(frame):
         "count": frame["count"],
         "hint": frame["hint"],
     }
+    if frame.get("grasp_mode") == "s0":
+        state["grasp_mode"] = "s0"
+        state["s0_ready"] = bool(frame.get("s0_ready"))
+    return state
 
 
 class Console:
@@ -103,11 +107,12 @@ class Console:
                     return false;
                 const {command_id, scene_id, scene_name, instruction, target_label,
                        task_status, phase, active_arm, ee, ee_rpy_deg, basket_pos, hand, tactile,
-                       lift_cm, lift_goal_cm, held, held_by, lifted, in_basket, message, count} = current;
+                       lift_cm, lift_goal_cm, held, held_by, lifted, in_basket, message, count,
+                       grasp_mode, s0_ready} = current;
                 return {command_id, scene_id, scene_name, instruction, target_label,
                         task_status, phase, active_arm, ee, ee_rpy_deg, basket_pos, hand, tactile,
                         lift_cm, lift_goal_cm, held, held_by, lifted, in_basket, message, count,
-                        hint: $('hint').textContent};
+                        grasp_mode, s0_ready, hint: $('hint').textContent};
             }""",
             arg=[previous, expected],
             timeout=self.timeout,
@@ -241,11 +246,17 @@ def run_steps(console, decide, limit, stats):
             (images / f"{step:04}.png").write_bytes(base64.b64decode(observation["image"]))
         cmd = relay.command(decision, frame["command_id"])
         arm_zh = "左臂" if decision["arm"] == "left" else "右臂"
-        label = relay.ACTIONS[decision["action"]]
-        print(
-            f"#{step} {arm_zh} · {label} {'微调' if decision.get('fine') else ''} …",
-            flush=True,
-        )
+        if decision["action"] == "grasp":
+            from rl.dexterous.skill import DexterousGoal
+
+            goal = DexterousGoal.parse(decision["arm"], decision["target"])
+            print(f"#{step} {arm_zh} · S0 抓取{goal.target.label}并放入蓝色篮子 …", flush=True)
+        else:
+            label = relay.ACTIONS[decision["action"]]
+            print(
+                f"#{step} {arm_zh} · {label} {'微调' if decision.get('fine') else ''} …",
+                flush=True,
+            )
         frame = console.execute(cmd, step)
         stats.steps = step
         state = summary(frame)

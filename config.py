@@ -5,7 +5,7 @@ import os
 # TASK 选择当前执行的任务（也可用环境变量 RUA_TASK 或命令行 --task 临时覆盖）：
 # "mobile"     移动操作 · Z1 Tracer 轮式机械臂，导航 + 抓取入篮（支持 direct 与 S0 视觉伺服）
 # "dexterous"  灵巧手抓取 · Marvin M6 双臂 + 双 Wuji Hand 2，桌面精细抓取入篮
-TASK = "dexterous"
+TASK = "mobile"
 
 # OBS_MODE 选择传给 VLM 的图像输入形式（也可用环境变量 RUA_OBS_MODE 临时覆盖）：
 # "camera"   纯相机拼接图（无网页按钮与 UI 噪声：移动操作为 2 路相机 1280×480，灵巧手为 3 路相机 1440×360）
@@ -51,6 +51,15 @@ MOBILE_SCENE_ID = 18
 # 16 三列门廊   17 北侧隔断   18 反向折线   19 反斜列箱组 20 北侧中岛
 
 # ================= 灵巧手抓取任务配置（TASK = "dexterous"） =================
+# 灵巧手抓取方式（可用命令行 --grasp-mode direct|s0 临时覆盖）：
+# "s0"     由 VLM 识别目标物体的颜色、形状与左右手，交由灵巧手 S0 视觉伺服高频执行抓放入篮
+# "direct" 由 VLM 逐步输出原子动作控制末端位姿与灵巧手开合
+DEXTEROUS_GRASP_MODE = "s0"
+
+# 灵巧手 S0 权重路径（相对路径从仓库根目录解析，仓库内置预训练权重，无需重训）。
+DEXTEROUS_S0_CHECKPOINT = "checkpoints/dexterous_s0/servo.pt"
+DEXTEROUS_S0_TIMEOUT = 14.0  # 单次 S0 抓取入篮上限，单位为仿真秒
+
 # 灵巧手桌面抓取场景编号填 1 到 6 的整数，与网页顶部「场景」下拉框对应。
 DEXTEROUS_SCENE_ID = 1
 # 1 单物入篮 · 橙色方块    2 单物入篮 · 蓝色方块    3 左手入篮 · 绿色方块

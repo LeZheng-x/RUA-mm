@@ -16,6 +16,12 @@ from urllib.request import Request, urlopen
 import config
 
 from grasp_agent.stats import usage
+from rl.dexterous.skill import (
+    ARMS as S0_ARMS,
+    COLOR_NAMES as S0_COLORS,
+    SHAPES as S0_SHAPES,
+    DexterousGoal,
+)
 
 try:
     local_config = import_module("grasp_agent.local_config")
@@ -102,11 +108,53 @@ CAMERA_PROMPT = """你操控 Marvin M6 人形双臂 + 双 Wuji 2 代五指灵巧
 
 
 def system_prompt(state=None, obs_mode="console"):
+    if isinstance(state, dict) and state.get("grasp_mode") == "s0" and state.get("s0_ready"):
+        colors = "、".join(
+            f"{k}（{v}）"
+            for k, v in (
+                ("orange", "橙色"),
+                ("blue", "蓝色"),
+                ("green", "绿色"),
+                ("red", "红色"),
+                ("yellow", "黄色"),
+            )
+            if k in S0_COLORS
+        )
+        shapes = "、".join(
+            f"{k}（{v}）" for k, v in (("cube", "方块"),) if k in S0_SHAPES
+        )
+        obs_desc = (
+            "每次收到的图像是三路原始相机水平拼接图（不含网页界面或俯视图）："
+            "左图为 CAM 1 头部全景（head_rgb），中图为 CAM 2 左腕视角（left_wrist_rgb），"
+            "右图为 CAM 3 右腕视角（right_wrist_rgb）。\n"
+            if obs_mode == "camera"
+            else "每次收到的图像是控制台截图（包含头部全景、左腕视角、右腕视角与桌面俯视图）。\n"
+        )
+        return f"""你操控 Marvin M6 人形双臂 + 双 Wuji 2 代五指灵巧手，配合高频视觉伺服小模型 S0 完成桌面抓取入篮任务。
+{obs_desc}你负责高层语义理解与目标识别，底层精细抓取、抬升、搬运与放入蓝色篮子由 S0 视觉伺服小模型以 50 Hz 高频闭环执行。
+请仔细阅读状态中的任务指令（instruction），并结合相机画面确认桌面上的目标物体位置（偏左选 left，偏右选 right）、颜色与形状。
+每轮只返回一个 JSON 对象，严格使用以下格式：
+{{"action":"grasp","arm":"right","target":{{"color":"orange","shape":"cube"}}}}
+要求：
+- action 必须为 "grasp"；
+- arm 只能是 "left" 或 "right"（根据任务要求与目标物体所在桌面左右侧选择，桌面左侧用 left，右侧用 right）；
+- target 只包含 color 和 shape 两个字段；
+- S0 支持的词表：color 可选 {colors}；shape 可选 {shapes}。不要编造词表以外的颜色或形状。
+不要输出解释、坐标、多余字段或多步计划。"""
     return CAMERA_PROMPT if obs_mode == "camera" else PROMPT
 
 
 def available(state):
-    """Return currently valid atomic actions per arm based on hand closure bounds."""
+    """Return S0 semantic grasp action when S0 is ready, otherwise atomic actions per arm."""
+    if isinstance(state, dict) and state.get("grasp_mode") == "s0" and state.get("s0_ready"):
+        return {
+            "grasp": {
+                "description": "根据任务指令和相机画面识别目标物体的颜色、形状和左右手，调用灵巧手 S0 高频视觉伺服完成抓取入篮",
+                "arms": list(S0_ARMS),
+                "colors": list(S0_COLORS),
+                "shapes": list(S0_SHAPES),
+            }
+        }
     hand = state.get("hand") or {}
     per_arm = {}
     for arm in ARMS:
@@ -124,6 +172,11 @@ def available(state):
 
 
 def validate(decision, actions):
+    if isinstance(decision, dict) and decision.get("action") == "grasp":
+        if "grasp" not in actions or set(decision) != {"action", "arm", "target"}:
+            raise ValueError("灵巧手 S0 未就绪，或 grasp 指令字段不合法（需严格包含 action、arm、target）")
+        DexterousGoal.parse(decision["arm"], decision["target"])
+        return decision
     if not isinstance(decision, dict) or set(decision) != {"arm", "action", "fine"}:
         raise ValueError("模型必须严格返回 arm、action、fine 三个字段")
     arm = decision["arm"]
@@ -140,6 +193,13 @@ def validate(decision, actions):
 
 
 def command(decision, expected_id):
+    if decision["action"] == "grasp":
+        return {
+            "action": "grasp",
+            "arm": decision["arm"],
+            "target": decision["target"],
+            "expected_id": expected_id,
+        }
     return {
         "arm": decision["arm"],
         "action": decision["action"],
@@ -399,15 +459,22 @@ def decide(observation, calls=None, *, on_prompt=None):
             getattr(local_config, "VLLM_ENABLE_THINKING", "auto"),
         )
         if raw_vllm_thinking is None or str(raw_vllm_thinking).strip().lower() == "auto":
-            vllm_thinking = False
+            vllm_thinking = "grasp" in actions
         else:
             vllm_thinking = _parse_bool(raw_vllm_thinking, default=False)
         body["chat_template_kwargs"] = {"enable_thinking": vllm_thinking}
 
-    correction = (
-        '只返回一个可执行动作的 JSON，必须包含 "arm"（"left"或"right"）、'
-        '"action"（actions 中键名）和布尔值 "fine"（open/close 用 false）。'
-    )
+    if "grasp" in actions:
+        correction = (
+            '只返回一个 JSON，必须严格包含 "action":"grasp"、"arm"（"left"或"right"）和 '
+            f'"target":{{"color":...,"shape":...}}，color 只能是 {"/".join(S0_COLORS)}，'
+            f'shape 只能是 {"/".join(S0_SHAPES)}。'
+        )
+    else:
+        correction = (
+            '只返回一个可执行动作的 JSON，必须包含 "arm"（"left"或"right"）、'
+            '"action"（actions 中键名）和布尔值 "fine"（open/close 用 false）。'
+        )
     if model.startswith("MiniCPM"):
         content.append({"type": "text", "text": correction})
         body["temperature"] = 0

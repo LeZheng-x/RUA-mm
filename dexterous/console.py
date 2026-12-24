@@ -12,7 +12,7 @@ import subprocess
 import sys
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -101,6 +101,8 @@ class Handler(BaseHTTPRequestHandler):
             for key in ("expected_id", "agent_model", "preview_id", "arm"):
                 if key in cmd and cmd[key] is not None and not isinstance(cmd[key], str):
                     raise TypeError
+            if "target" in cmd and cmd["target"] is not None and not isinstance(cmd["target"], dict):
+                raise TypeError
         except RuntimeError as exc:
             return self.respond(json.dumps({"error": str(exc)}).encode(), status=500)
         except (TypeError, KeyError, ValueError, OverflowError):
@@ -111,6 +113,7 @@ class Handler(BaseHTTPRequestHandler):
             action=cmd["action"],
             fine=cmd.get("fine") is True,
             arm=cmd.get("arm"),
+            target=cmd.get("target"),
             expected_id=cmd.get("expected_id"),
             agent_model=cmd.get("agent_model"),
         )
@@ -232,6 +235,13 @@ def main(argv=None):
         "--scene", type=int, help=f"覆盖 config.py 的 DEXTEROUS_SCENE_ID（1 至 {len(SCENES)}）"
     )
     parser.add_argument(
+        "--grasp-mode", choices=("direct", "s0"),
+        help="覆盖 config.py 的 DEXTEROUS_GRASP_MODE（s0=VLM识别目标+S0视觉伺服，direct=原子动作）",
+    )
+    parser.add_argument(
+        "--s0-checkpoint", type=Path, help="覆盖 config.py 的 DEXTEROUS_S0_CHECKPOINT"
+    )
+    parser.add_argument(
         "--agent_auto", "--agent-auto", action="store_true",
         help="启动控制台后自动运行视觉智能体，默认在后台录制浏览器画面",
     )
@@ -242,16 +252,30 @@ def main(argv=None):
         help="Open a separate third-person MuJoCo window (default on desktop)",
     )
     args = parser.parse_args(argv)
+    grasp_mode = args.grasp_mode or getattr(config, "DEXTEROUS_GRASP_MODE", "s0")
+    if grasp_mode not in ("direct", "s0"):
+        parser.error('config.py 中的 DEXTEROUS_GRASP_MODE 必须为 "direct" 或 "s0"')
+    if args.s0_checkpoint and grasp_mode != "s0":
+        parser.error("--s0-checkpoint 仅适用于 --grasp-mode s0")
     scene_id = args.scene if args.scene is not None else config.DEXTEROUS_SCENE_ID
     try:
         spec = get_scene(scene_id)
     except ValueError as exc:
         parser.error(f"DEXTEROUS_SCENE_ID 无效 · {exc}")
-    print(f"场景 {spec.id:02} · {spec.name}", flush=True)
+    print(f"场景 {spec.id:02} · {spec.name} · 模式 {grasp_mode}", flush=True)
     model = build_model()
+    servo_context = nullcontext()
+    if grasp_mode == "s0":
+        from dexterous.servo import load_servo
+
+        servo_context = load_servo(
+            model,
+            args.s0_checkpoint or getattr(config, "DEXTEROUS_S0_CHECKPOINT", None),
+            getattr(config, "DEXTEROUS_S0_TIMEOUT", 14.0),
+        )
     try:
-        with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
-            session = Session(model, scene_id=scene_id)
+        with servo_context as servo, ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+            session = Session(model, scene_id=scene_id, servo=servo)
             run(server, session, viewer=args.viewer, agent_auto=args.agent_auto)
     except ValueError as exc:
         parser.error(str(exc))
