@@ -7,6 +7,11 @@ import os
 # "dexterous"  灵巧手抓取 · Marvin M6 双臂 + 双 Wuji Hand 2，桌面精细抓取入篮
 TASK = "dexterous"
 
+# OBS_MODE 选择传给 VLM 的图像输入形式（也可用环境变量 RUA_OBS_MODE 临时覆盖）：
+# "camera"   纯相机拼接图（无网页按钮与 UI 噪声：移动操作为 2 路相机 1280×480，灵巧手为 3 路相机 1440×360）
+# "console"  完整控制台网页截图（1280×800）
+OBS_MODE = "camera"
+
 # ACTIVE_PROFILE 填写左侧配置名，右侧为本地配置的模型名和调用方式（也可用 RUA_PROFILE 覆盖）。
 # "vllm"             Qwen/Qwen4-35B-A3B-FP8  本地 vLLM 服务
 # "qwen4"            qwen4-max               QwenCloud 国际站（ap-southeast-1）直连
@@ -52,6 +57,7 @@ DEXTEROUS_SCENE_ID = 1
 # 4 多物分拣入篮 · 红色方块  5 多物分拣入篮 · 蓝色方块  6 远距入篮 · 橙色方块
 
 TASKS = ("mobile", "dexterous")
+OBS_MODES = ("camera", "console")
 
 
 def active_task(override=None):
@@ -60,6 +66,14 @@ def active_task(override=None):
     if task not in TASKS:
         raise ValueError(f'TASK 或 RUA_TASK 必须为 "mobile" 或 "dexterous"，当前为 {task!r}')
     return task
+
+
+def active_obs_mode(override=None):
+    """Return the active VLM observation mode ('camera' or 'console')."""
+    mode = override if override is not None else os.getenv("RUA_OBS_MODE", OBS_MODE)
+    if mode not in OBS_MODES:
+        raise ValueError(f'OBS_MODE 或 RUA_OBS_MODE 必须为 "camera" 或 "console"，当前为 {mode!r}')
+    return mode
 
 
 def active_scene_id(task=None):

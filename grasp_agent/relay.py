@@ -26,6 +26,8 @@ except ModuleNotFoundError as exc:
     local_config = SimpleNamespace()
 
 SIZE = (1280, 800)
+CAMERA_SIZE = (1280, 480)
+VALID_SIZES = (SIZE, CAMERA_SIZE)
 _prompted_key = None
 # Model name -> (existing /command action, meaning)
 ACTIONS = {
@@ -65,9 +67,21 @@ fine=false 时底盘每步 10 cm 或 10°，末端 2 cm 或 5°，夹爪增量 1
 fine=true 时依次为 2 cm 或 2°、5 mm 或 1°、2 mm。导航、完全张开和合拢用 false。"""
 
 
-def system_prompt(state):
+CAMERA_PROMPT = """你操控 RUA 仿真机器人，将抓取桌上的橙色圆柱放进蓝篮。
+每次收到的图像是两路原始相机水平拼接图（不含网页按钮或俯视图）：左半幅为 CAM 1 底盘前视（front_rgb），右半幅为 CAM 2 腕部视角（wrist_rgb）。历史按执行时间从早到晚排列。
+只从本轮 actions 选择一个实际动作。返回 JSON，严格使用 {"action":"lower","fine":false} 这样的格式。
+不要输出解释、坐标、等待、检查、计划或多步动作。导航、停稳和成功判定由程序负责。
+导航一次直接到达，已到达就开始操作。根据左图底盘前视、右图腕部画面、状态数值和历史调整末端，打开夹爪，
+让圆柱位于两指之间再合拢。held 表示已夹住。夹住后连续分步抬高，确保圆柱底部高过篮沿再导航。
+搬运时保持夹持，确认圆柱在篮口中央后再张开。相同步骤可连续多次执行，直到达到所需位置。
+抓取桌高 50 cm，圆柱高 16 cm，直径 6 cm。末端以车身为参考。
+fine=false 时底盘每步 10 cm 或 10°，末端 2 cm 或 5°，夹爪增量 1 cm。
+fine=true 时依次为 2 cm 或 2°、5 mm 或 1°、2 mm。导航、完全张开和合拢用 false。"""
+
+
+def system_prompt(state, obs_mode="console"):
     if state.get("grasp_mode") != "s0":
-        return PROMPT
+        return CAMERA_PROMPT if obs_mode == "camera" else PROMPT
     colors = "、".join(
         f"{k}（{v}）"
         for k, v in (("orange", "橙色"), ("blue", "蓝色"), ("green", "绿色"))
@@ -78,18 +92,27 @@ def system_prompt(state):
         for k, v in (("cylinder", "圆柱体"), ("box", "长方体"))
         if k in SHAPES
     )
+    if obs_mode == "camera":
+        obs_desc = (
+            "每次收到的图像是两路原始相机水平拼接图（不含网页界面或俯视图）："
+            "左半幅为 CAM 1 底盘前视（front_rgb），右半幅为 CAM 2 腕部视角（wrist_rgb）。\n"
+        )
+        align_desc = "若 release_aligned 为 false，根据左图底盘前视、右图腕部画面和状态数值用底盘或末端移动对准篮口，再张开夹爪。"
+    else:
+        obs_desc = ""
+        align_desc = "若 release_aligned 为 false，根据腕部画面、俯视图和提示用底盘或末端移动对准篮口，再张开夹爪。"
     return f"""你操控 RUA 仿真机器人完成桌面分拣入篮任务。
-抓取桌上有三个物体，其中两个物体颜色相同，一个物体颜色不同。你的任务是分拣出颜色不同的那个物体，并放入蓝色篮子。
-每轮根据停稳后的截图、状态和历史，只返回 actions 中的一个动作 JSON。不要解释或输出坐标。
+{obs_desc}抓取桌上有三个物体，其中两个物体颜色相同，一个物体颜色不同。你的任务是分拣出颜色不同的那个物体，并放入蓝色篮子。
+每轮根据停稳后的图像、状态和历史，只返回 actions 中的一个动作 JSON。不要解释或输出坐标。
 先用 {{"action":"nav_pick","fine":false}} 到达抓取停靠点。
-grasp_ready 为 true 时，观察底盘前视和腕部相机画面，找出三个物体中颜色唯一不同的物体，自行判断其颜色与形状并调用 S0，
+grasp_ready 为 true 时，仔细观察左图底盘前视（front_rgb）和右图腕部相机（wrist_rgb）画面，逐一辨认桌上的三个物体，找出颜色唯一不同的那个物体，判断其颜色与形状并调用 S0，
 仅返回 {{"action":"grasp","target":{{"color":"<颜色>","shape":"<形状>"}}}}，target 只含 color 和 shape。
 S0 仅支持训练词表内的组合：color 可选 {colors}；shape 可选 {shapes}。不要编造词表以外的颜色或形状。
 S0 根据底盘前视和腕部实时画面完成对准、闭合和稳定抬起，随后底盘自动稍微后退避开桌面物体并保持夹爪。
 随后立即用 {{"action":"nav_place","fine":false}} 前往放置停靠点。机械臂会在导航开始后的前 2.4 秒平滑收回默认角度，夹爪全程保持。
 恢复期间只选择放置导航，不要发其他原子动作。底盘从后退后的安全位置直接转向并导航。
 到达放置停靠点后，若 release_aligned 为 true，直接完全张开夹爪，不再移动。
-若 release_aligned 为 false，根据腕部画面、俯视图和提示用底盘或末端移动对准篮口，再张开夹爪。
+{align_desc}
 物体高 16 cm，宽 6 cm。
 除 grasp 外动作均只含 action 和布尔 fine。fine=false 时底盘每步 10 cm 或 10°，末端 2 cm 或 5°，
 夹爪增量 1 cm。fine=true 时依次为 2 cm 或 2°、5 mm 或 1°、2 mm。导航、完全张开和合拢用 false。"""
@@ -356,9 +379,11 @@ def decide(observation, calls=None, *, on_prompt=None):
     if (
         not raw.startswith(b"\x89PNG\r\n\x1a\n")
         or len(raw) < 24
-        or struct.unpack(">II", raw[16:24]) != SIZE
+        or struct.unpack(">II", raw[16:24]) not in VALID_SIZES
     ):
-        raise ValueError("需要 1280×800 PNG 截图")
+        raise ValueError("需要 1280×800 控制台截图或 1280×480 纯相机拼接 PNG")
+    img_size = struct.unpack(">II", raw[16:24])
+    obs_mode = observation.get("obs_mode") or ("camera" if img_size == CAMERA_SIZE else "console")
     state = observation["state"]
     if not isinstance(state, dict) or state.get("task_status") not in ("Pick", "Place"):
         raise ValueError("仅接受活动任务的观测")
@@ -373,7 +398,7 @@ def decide(observation, calls=None, *, on_prompt=None):
         {"type": "image_url", "image_url": {"url": "data:image/png;base64," + image}},
     ]
     messages = [
-        {"role": "system", "content": system_prompt(state)},
+        {"role": "system", "content": system_prompt(state, obs_mode=obs_mode)},
         {"role": "user", "content": content},
     ]
     body = {"model": model, "messages": messages}
