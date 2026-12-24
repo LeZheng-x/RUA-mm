@@ -5,7 +5,7 @@ import os
 # TASK 选择当前执行的任务（也可用环境变量 RUA_TASK 或命令行 --task 临时覆盖）：
 # "mobile"     移动操作 · Z1 Tracer 轮式机械臂，导航 + 抓取入篮（支持 direct 与 S0 视觉伺服）
 # "dexterous"  灵巧手抓取 · Marvin M6 双臂 + 双 Wuji Hand 2，桌面精细抓取入篮
-TASK = "mobile"
+TASK = "dexterous"
 
 # ACTIVE_PROFILE 填写左侧配置名，右侧为本地配置的模型名和调用方式（也可用 RUA_PROFILE 覆盖）。
 # "vllm"             Qwen/Qwen4-35B-A3B-FP8  本地 vLLM 服务
@@ -16,7 +16,7 @@ TASK = "mobile"
 # "deepseek"         deepseek-flash          DeepSeek 官方直连
 # "deepseek_relay"   deepseek-flash          中转站
 # 各服务的地址、模型名和密钥保存在 grasp_agent/local_config.py（Git 忽略）。
-ACTIVE_PROFILE = "vllm"
+ACTIVE_PROFILE = "deepseek"
 
 # 每个任务最多执行的智能体动作数。模型重试不计步。
 AGENT_MAX_STEPS = 50
