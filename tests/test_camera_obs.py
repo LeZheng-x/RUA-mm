@@ -62,9 +62,39 @@ class CameraObsTest(unittest.TestCase):
             "history": [],
         }
         self.assertEqual(mobile_relay.decide(obs), action)
-        sys_msg = post.call_args.args[1]["messages"][0]["content"]
+        body = post.call_args.args[1]
+        sys_msg = body["messages"][0]["content"]
         self.assertIn("两路原始相机水平拼接图", sys_msg)
         self.assertNotIn("俯视图", sys_msg.split("若 release_aligned 为 false")[1])
+        # Default "auto" enables thinking on grasp_ready odd-color recognition step.
+        self.assertEqual(body["chat_template_kwargs"], {"enable_thinking": True})
+
+        # Non-grasp step keeps thinking disabled for low latency under default "auto".
+        nav_state = {**mobile_frame(0), "grasp_mode": "s0", "grasp_ready": False}
+        nav_action = {"action": "nav_pick", "fine": False}
+        post.return_value = {"choices": [{"message": {"content": json.dumps(nav_action)}}]}
+        self.assertEqual(
+            mobile_relay.decide({**obs, "state": nav_state}),
+            nav_action,
+        )
+        self.assertEqual(
+            post.call_args.args[1]["chat_template_kwargs"], {"enable_thinking": False}
+        )
+
+        # Explicit env overrides still take precedence on both grasp_ready and non-grasp steps.
+        os.environ["VLLM_ENABLE_THINKING"] = "false"
+        post.return_value = {"choices": [{"message": {"content": json.dumps(action)}}]}
+        self.assertEqual(mobile_relay.decide(obs), action)
+        self.assertEqual(
+            post.call_args.args[1]["chat_template_kwargs"], {"enable_thinking": False}
+        )
+
+        os.environ["VLLM_ENABLE_THINKING"] = "true"
+        post.return_value = {"choices": [{"message": {"content": json.dumps(nav_action)}}]}
+        self.assertEqual(mobile_relay.decide({**obs, "state": nav_state}), nav_action)
+        self.assertEqual(
+            post.call_args.args[1]["chat_template_kwargs"], {"enable_thinking": True}
+        )
 
     @patch.dict(os.environ, RUA_PROFILE="vllm", clear=True)
     @patch.object(
@@ -92,8 +122,16 @@ class CameraObsTest(unittest.TestCase):
             "history": [],
         }
         self.assertEqual(dex_relay.decide(obs), action)
-        sys_msg = post.call_args.args[1]["messages"][0]["content"]
+        body = post.call_args.args[1]
+        sys_msg = body["messages"][0]["content"]
         self.assertIn("三路原始相机水平拼接图", sys_msg)
+        self.assertEqual(body["chat_template_kwargs"], {"enable_thinking": False})
+
+        os.environ["VLLM_ENABLE_THINKING"] = "auto"
+        self.assertEqual(dex_relay.decide(obs), action)
+        self.assertEqual(
+            post.call_args.args[1]["chat_template_kwargs"], {"enable_thinking": False}
+        )
 
 
 if __name__ == "__main__":

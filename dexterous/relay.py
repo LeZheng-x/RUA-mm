@@ -396,9 +396,12 @@ def decide(observation, calls=None, *, on_prompt=None):
     if profile == "vllm":
         raw_vllm_thinking = os.getenv(
             "VLLM_ENABLE_THINKING",
-            getattr(local_config, "VLLM_ENABLE_THINKING", False),
+            getattr(local_config, "VLLM_ENABLE_THINKING", "auto"),
         )
-        vllm_thinking = _parse_bool(raw_vllm_thinking, default=False)
+        if raw_vllm_thinking is None or str(raw_vllm_thinking).strip().lower() == "auto":
+            vllm_thinking = False
+        else:
+            vllm_thinking = _parse_bool(raw_vllm_thinking, default=False)
         body["chat_template_kwargs"] = {"enable_thinking": vllm_thinking}
 
     correction = (
