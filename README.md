@@ -48,7 +48,7 @@ rl/.venv/bin/python simulate.py --scene 1
 在仓库根目录 [config.py](config.py) 中选择模型配置：
 
 ```python
-ACTIVE_PROFILE = "qwen4"  # 可选 qwen4、kimi、minicpm、gpt、deepseek、deepseek_relay
+ACTIVE_PROFILE = "qwen4"  # 可选 qwen4、kimi、minicpm、gpt、deepseek、deepseek_relay、vllm
 SCENE_ID = 1
 AGENT_MAX_STEPS = 40
 SHOW_BROWSER = False
@@ -70,6 +70,7 @@ RUA_PROFILE=qwen4 rl/.venv/bin/python -m grasp --agent_auto
 | `"minicpm"` | ModelBest 直连 | `https://api.modelbest.cn/v1` · `MiniCPM-V-4.7-1B`（`MODELBEST_API_KEY`） |
 | `"deepseek"` | DeepSeek 官方直连 | `https://api.deepseek.com` · `deepseek-flash`（`DEEPSEEK_API_KEY`） |
 | `"gpt"` | OpenAI 兼容中转站 | `OPENAI_BASE_URL` · `OPENAI_MODEL` · `OPENAI_API_KEY` |
+| `"vllm"` | 本地 vLLM 服务 | `VLLM_BASE_URL` · `VLLM_MODEL`（`VLLM_API_KEY` 可留空，`VLLM_ENABLE_THINKING` 默认 `False`） |
 
 ## 控制台快捷键
 

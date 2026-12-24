@@ -251,6 +251,7 @@ PROFILES = {
     "deepseek": ("DEEPSEEK", "DEEPSEEK_MODEL", "https://api.deepseek.com", "deepseek-flash"),
     "deepseek_relay": ("OPENAI", "DEEPSEEK_RELAY_MODEL", "", "deepseek-flash"),
     "minicpm": ("MODELBEST", "MODELBEST_MODEL", "https://api.modelbest.cn/v1", "MiniCPM-V-4.7-1B"),
+    "vllm": ("VLLM", "VLLM_MODEL", "", ""),
 }
 
 
@@ -292,7 +293,7 @@ def settings():
     key = _prompted_key or os.getenv(key_name, local_key).strip()
     if key.lower().startswith("bearer "):
         key = key[7:].strip()
-    if provider != "OPENAI" and not key:
+    if provider not in ("OPENAI", "VLLM") and not key:
         raise RuntimeError(f"请在 grasp_agent/local_config.py 或环境变量填写 {key_name}")
     if key and (not key.isascii() or not key.isprintable() or " " in key):
         raise ValueError(f"{key_name} 格式无效，请只填写服务商的密钥")
@@ -361,6 +362,14 @@ def decide(observation, calls=None, *, on_prompt=None):
         if ds_thinking not in ("disabled", "enabled"):
             raise ValueError("DEEPSEEK_THINKING 请选择 disabled 或 enabled")
         body["thinking"] = {"type": ds_thinking}
+
+    if profile == "vllm":
+        raw_vllm_thinking = os.getenv(
+            "VLLM_ENABLE_THINKING",
+            getattr(local_config, "VLLM_ENABLE_THINKING", False),
+        )
+        vllm_thinking = _parse_bool(raw_vllm_thinking, default=False)
+        body["chat_template_kwargs"] = {"enable_thinking": vllm_thinking}
 
     correction = (
         '只返回一个可执行动作的 JSON，必须包含 "arm"（"left"或"right"）、'

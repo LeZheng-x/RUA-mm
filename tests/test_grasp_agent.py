@@ -146,6 +146,37 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(relay.decide(obs), action)
         self.assertEqual(post.call_args.args[1]["reasoning_effort"], "none")
 
+    @patch.dict(os.environ, RUA_PROFILE="vllm", clear=True)
+    @patch.object(relay, "local_config", SimpleNamespace())
+    @patch("grasp_agent.relay.post")
+    def test_vllm_local_profile_no_key_and_thinking_toggle(self, post):
+        with self.assertRaisesRegex(RuntimeError, "VLLM_BASE_URL"):
+            relay.settings()
+        relay.local_config.VLLM_BASE_URL = "http://10.1.64.95:8000/v1/"
+        relay.local_config.VLLM_MODEL = "Qwen/Qwen4-35B-A3B-FP8"
+        obs = {"image": make_png_b64(), "state": sample_frame(0), "history": []}
+        action = {"arm": "right", "action": "forward", "fine": False}
+        post.return_value = {
+            "choices": [{"message": {"content": json.dumps(action)}}],
+            "usage": {"prompt_tokens": 2400, "completion_tokens": 18, "total_tokens": 2418},
+        }
+        calls = []
+        self.assertEqual(relay.decide(obs, calls), action)
+        url, body, key = post.call_args.args
+        self.assertEqual(url, "http://10.1.64.95:8000/v1/chat/completions")
+        self.assertIsNone(key)
+        self.assertEqual(body["model"], "Qwen/Qwen4-35B-A3B-FP8")
+        self.assertEqual(body["chat_template_kwargs"], {"enable_thinking": False})
+        self.assertEqual(body["response_format"], {"type": "json_object"})
+        self.assertEqual(summarize(calls)["total_tokens"], 2418)
+
+        os.environ["VLLM_ENABLE_THINKING"] = "true"
+        os.environ["VLLM_API_KEY"] = "sk-local-optional"
+        self.assertEqual(relay.decide(obs), action)
+        _, body_think, key_think = post.call_args.args
+        self.assertEqual(key_think, "sk-local-optional")
+        self.assertEqual(body_think["chat_template_kwargs"], {"enable_thinking": True})
+
     @patch.dict(os.environ, clear=True)
     def test_provider_switch_keeps_keys_separate(self):
         local = Mock(
